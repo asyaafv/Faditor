@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest'
+import { faceControls, faceField, faceFrame } from '../src/engine/face'
+import { emptyField, minJacobian, outputToSource, pushDab, restoreDab, sampleField } from '../src/engine/field'
+import { solveSPD } from '../src/engine/rbf'
+import { DEFAULTS, FACE_KEYS, type FaceParams, type Pt } from '../src/engine/types'
+import landmarks from './landmarks.json'
+
+/** Real detector output for test-assets/portrait.jpg. */
+const face = landmarks as Pt[]
+const only = (o: Partial<FaceParams>): FaceParams => ({ ...DEFAULTS.face, ...o })
+const rotate = (a: number): Pt[] => face.map((p) => { const x = p.x - 0.5, y = p.y - 0.6; return { x: 0.5 + x * Math.cos(a) - y * Math.sin(a), y: 0.6 + x * Math.sin(a) + y * Math.cos(a) } })
+
+describe('face reshape', () => {
+  it('does nothing at neutral', () => expect(faceField(face, DEFAULTS.face)).toBeNull())
+
+  it('carries every landmark to its target within 0.4% of the face width', () => {
+    const s = only({ faceWidth: -0.8, jaw: -0.5, chin: 0.6, nose: -0.7, eyes: 0.8, lips: 0.6 }), f = faceField(face, s)!, W = faceFrame(face).width
+    for (const { p, d } of faceControls(face, s)) {
+      const src = outputToSource(f, null, { x: p.x + d.x, y: p.y + d.y })
+      expect(Math.hypot(src.x - p.x, src.y - p.y) / W).toBeLessThan(0.004)
+    }
+  })
+
+  it('is exactly zero away from the face', () => {
+    const f = faceField(face, only({ faceWidth: -1, jaw: -1 }))!
+    for (let i = 0; i < f.w; i++) for (const o of [i, (f.h - 1) * f.w + i, i * f.w, i * f.w + f.w - 1]) expect(Math.hypot(f.data[o * 2], f.data[o * 2 + 1])).toBeLessThan(1e-6)
+    expect(sampleField(f, 0.001, 0.001)).toEqual({ x: 0, y: 0 })
+  })
+
+  it('never folds, at every extreme and combination of extremes', () => {
+    for (const k of FACE_KEYS) for (const v of [-1, 1]) expect(minJacobian(faceField(face, only({ [k]: v }), 96)!), `${k} ${v}`).toBeGreaterThan(0.2)
+    for (let bits = 0; bits < 64; bits++) {
+      const s = Object.fromEntries(FACE_KEYS.map((k, i) => [k, bits & (1 << i) ? 1 : -1])) as FaceParams
+      expect(minJacobian(faceField(face, s, 72)!), JSON.stringify(s)).toBeGreaterThan(0.1)
+    }
+  }, 60000)
+
+  it('moves each feature the right way', () => {
+    const moved = (s: FaceParams, i: number) => faceControls(face, s).find((c) => c.p === face[i])!.d
+    expect(moved(only({ faceWidth: -1 }), 132).x).toBeGreaterThan(0) // picture-left cheek goes right
+    expect(moved(only({ faceWidth: -1 }), 361).x).toBeLessThan(0)
+    expect(moved(only({ jaw: 1 }), 172).x).toBeLessThan(0)
+    expect(moved(only({ chin: 1 }), 152).y).toBeGreaterThan(0)
+    expect(moved(only({ nose: -1 }), 129).x).toBeGreaterThan(0)
+    expect(moved(only({ eyes: 1 }), 159).y).toBeLessThan(0)
+    expect(moved(only({ lips: 1 }), 17).y).toBeGreaterThan(0)
+  })
+
+  it('follows a tilted head', () => {
+    const a = 0.4, s = only({ faceWidth: -1 }), flat = faceControls(face, s), tilt = faceControls(rotate(a), s)
+    flat.forEach((c, i) => {
+      expect(tilt[i].d.x).toBeCloseTo(c.d.x * Math.cos(a) - c.d.y * Math.sin(a), 5)
+      expect(tilt[i].d.y).toBeCloseTo(c.d.x * Math.sin(a) + c.d.y * Math.cos(a), 5)
+    })
+  })
+})
+
+describe('push brush', () => {
+  const blank = () => emptyField(256, 320, 0, 0, 1, 1.25)
+  it('drags the picked-up point along with the pointer', () => {
+    const f = blank()
+    for (let i = 0; i < 10; i++) pushDab(f, { x: 0.5 + i * 0.005, y: 0.5, dx: 0.005, dy: 0, radius: 0.15, strength: 1 })
+    expect(outputToSource(null, f, { x: 0.55, y: 0.5 }).x).toBeCloseTo(0.5, 2)
+  })
+  it('leaves everything outside the brush alone', () => {
+    const f = blank()
+    pushDab(f, { x: 0.5, y: 0.5, dx: 0.03, dy: 0, radius: 0.1, strength: 1 })
+    expect(sampleField(f, 0.65, 0.5)).toEqual({ x: 0, y: 0 })
+    expect(sampleField(f, 0.5, 0.63)).toEqual({ x: 0, y: 0 })
+  })
+  it('scales with strength', () => {
+    const a = blank(), b = blank()
+    pushDab(a, { x: 0.5, y: 0.5, dx: 0.02, dy: 0, radius: 0.1, strength: 1 }); pushDab(b, { x: 0.5, y: 0.5, dx: 0.02, dy: 0, radius: 0.1, strength: 0.25 })
+    expect(sampleField(b, 0.505, 0.5).x / sampleField(a, 0.505, 0.5).x).toBeCloseTo(0.25, 1)
+  })
+  it('does not fold after a fast stroke or repeated strokes', () => {
+    const f = blank()
+    pushDab(f, { x: 0.3, y: 0.6, dx: 0.3, dy: 0.1, radius: 0.12, strength: 1 })
+    for (let i = 0; i < 20; i++) pushDab(f, { x: 0.7, y: 0.4, dx: -0.01, dy: 0.005, radius: 0.1, strength: 1 })
+    expect(minJacobian(f)).toBeGreaterThan(0)
+  })
+  it('restore brings the original back', () => {
+    const f = blank()
+    pushDab(f, { x: 0.5, y: 0.5, dx: 0.03, dy: 0, radius: 0.1, strength: 1 })
+    for (let i = 0; i < 40; i++) restoreDab(f, 0.5, 0.5, 0.3, 0.4)
+    expect(f.data.reduce((m, v) => Math.max(m, Math.abs(v)), 0)).toBeLessThan(1e-4)
+  })
+})
+
+it('solves a symmetric system', () => {
+  const x = solveSPD(new Float64Array([4, 1, 1, 3]), new Float64Array([1, 2]), 2, 1)
+  expect(x[0]).toBeCloseTo(1 / 11); expect(x[1]).toBeCloseTo(7 / 11)
+})
