@@ -66,9 +66,33 @@ describe('image maths', () => {
   it('samples between pixels', () => expect(bilinear(Float32Array.from([0, 1, 2, 3]), 2, 2, 0.5, 0.5)).toBeCloseTo(1.5))
 })
 
-it('groups one slider drag into one undo step', () => {
-  const h = new History(0)
-  h.set(1, 'a'); h.set(2, 'a'); h.settle(); h.set(3, 'a'); h.set(4, 'b')
-  h.undo(); expect(h.now).toBe(3); h.undo(); expect(h.now).toBe(2); h.undo(); expect(h.now).toBe(0)
-  h.redo(); expect(h.now).toBe(2); h.set(9); expect(h.future).toHaveLength(0)
+describe('undo', () => {
+  type D = { bg: number; p: number[] }
+  const make = () => new History<D>({ bg: 0, p: [0, 0] }, { split: (d) => [d.bg, ...d.p], join: ([bg, ...p]) => ({ bg: bg as number, p: p as number[] }) })
+  const person = (h: History<D>, i: number, v: number, key: string | null = null) => h.set({ ...h.now, p: h.now.p.map((o, k) => (k === i ? v : o)) }, key)
+  it('makes one step of a slider drag', () => {
+    const h = make()
+    person(h, 0, 1, 'a'); person(h, 0, 2, 'a'); h.settle(); person(h, 0, 3, 'a'); person(h, 0, 4, 'b')
+    h.undo(0); expect(h.now.p[0]).toBe(3); h.undo(0); expect(h.now.p[0]).toBe(2); h.undo(0); expect(h.now.p[0]).toBe(0)
+    h.redo(0); expect(h.now.p[0]).toBe(2); person(h, 0, 9); expect(h.canRedo(0)).toBe(false)
+  })
+  it('only reaches the chosen person, plus shared changes', () => {
+    const h = make()
+    person(h, 0, 1); expect(h.canUndo(1)).toBe(false); h.undo(1); expect(h.now.p).toEqual([1, 0])
+    h.set({ ...h.now, bg: 5 }); person(h, 0, 2)
+    h.undo(1); expect(h.now).toEqual({ bg: 0, p: [2, 0] }); expect(h.canUndo(1)).toBe(false)
+    h.redo(1); expect(h.now.bg).toBe(5)
+    person(h, 1, 7); h.undo(0); h.undo(0); expect(h.now.p).toEqual([1, 7]); h.redo(0); h.redo(0); expect(h.now).toEqual({ bg: 5, p: [2, 7] })
+  })
+  it('a new change for one person keeps the redo of the other', () => {
+    const h = make(); person(h, 0, 1); h.undo(0); person(h, 1, 4); h.redo(0); expect(h.now.p).toEqual([1, 4])
+  })
+  it('undoes an Everyone change for one person or for all, and never out of order', () => {
+    const h = make(); h.set({ bg: 0, p: [3, 3] }); person(h, 1, 8)
+    h.undo(0); expect(h.now.p).toEqual([0, 8]); h.redo(0)
+    h.undo('all'); expect(h.now.p).toEqual([0, 8]); h.undo('all'); expect(h.now.p).toEqual([0, 3]); h.undo('all'); expect(h.now.p).toEqual([0, 0])
+  })
+  it('brings everything back at once after a reset', () => {
+    const h = make(); h.set({ bg: 1, p: [2, 3] }); h.set({ bg: 0, p: [0, 0] }, null, true); h.undo(0); expect(h.now).toEqual({ bg: 1, p: [2, 3] })
+  })
 })

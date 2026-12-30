@@ -1,9 +1,9 @@
-import { BROW_L, BROW_R, EYE_L, EYE_R, IRIS_L, IRIS_R, LIPS_INNER, LIPS_OUTER, OVAL, faceFrame } from './face'
+import { BROW_L, BROW_R, EYE_L, EYE_R, IRIS_L, IRIS_R, LIPS_INNER, JAW, LIPS_OUTER, OVAL, faceFrame } from './face'
 import { blur } from './imaging'
 import type { Pt } from './types'
 
 /** Order of the masks. Four go into each layer of the texture; keep in step with shaders.ts. */
-export const MASKS = ['lips', 'shadow', 'liner', 'lashes', 'blush', 'contour', 'highlight', 'brows', 'white', 'iris', 'under', 'eyeArea', 'wing', 'base'] as const
+export const MASKS = ['lips', 'shadow', 'liner', 'lashes', 'blush', 'contour', 'highlight', 'brows', 'white', 'iris', 'under', 'eyeArea', 'wing', 'base', 'underChin', 'mouth'] as const
 export type Mask = (typeof MASKS)[number]
 export const LAYERS = Math.ceil(MASKS.length / 4)
 
@@ -39,7 +39,8 @@ export interface Box { x0: number; y0: number; size: number }
 export const maskBox = (lm: Pt[]): Box => {
   const xs = OVAL.map((i) => lm[i].x), ys = OVAL.map((i) => lm[i].y), W = faceFrame(lm).width
   const half = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 2 + W * 0.08
-  return { x0: (Math.min(...xs) + Math.max(...xs)) / 2 - half, y0: (Math.min(...ys) + Math.max(...ys)) / 2 - half, size: half * 2 }
+  const below = W * 0.22 // room under the chin
+  return { x0: (Math.min(...xs) + Math.max(...xs)) / 2 - half - below / 2, y0: (Math.min(...ys) + Math.max(...ys)) / 2 - half, size: half * 2 + below }
 }
 
 /** Draw every makeup and eye mask for one face, n×n over the face's box. */
@@ -129,5 +130,6 @@ export function faceMasks(lm: Pt[], n: number): { box: Box; planes: Record<Mask,
   /** The whole face except lips and eyes, for foundation: goes right up to the features. */
   const base = times(times(times(face, lips, true), mouth, true), open, true)
   const eyeArea = plane(() => both.forEach((e) => { path(e.ring, false); g.lineWidth = W * 0.05; g.fill(); g.stroke() }), 0.014)
-  return { box, planes: { lips, shadow, liner, lashes, blush, contour, highlight, brows, white, iris, under, eyeArea, wing, base } }
+  const underChin = times(plane(() => { const jaw = ids(JAW); path([...jaw, ...jaw.map((p) => up(p, -0.2)).reverse()]); g.fill() }, 0.035), face, true)
+  return { box, planes: { lips, shadow, liner, lashes, blush, contour, highlight, brows, white, iris, under, eyeArea, wing, base, underChin, mouth } }
 }

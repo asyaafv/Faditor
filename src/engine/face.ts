@@ -18,6 +18,9 @@ export const NOSTRILS = [[98, 97, 2, 326, 327, 309, 19, 79]]
 /** Cheek points that follow the outline less and less towards the middle of the face. */
 const CHEEKS = [50, 280, 205, 425, 36, 266, 187, 411]
 
+/** Jawline from ear to ear through the chin. */
+export const JAW = [172, 136, 150, 149, 176, 148, 152, 377, 400, 378, 379, 365, 397]
+
 export interface FaceFrame { centre: Pt; ux: Pt; uy: Pt; width: number }
 
 /** Face-aligned axes (so a tilted head still slims sideways) and the face width. */
@@ -39,7 +42,7 @@ const BRIDGE: Record<number, number> = { 168: 0, 6: 0.12, 197: 0.4, 195: 0.7 }
 export interface Control { p: Pt; d: Pt }
 
 /** Where each tracked landmark should move for these slider values (image units). */
-export function faceControls(lm: Pt[], s: FaceParams, moves: Moves = NO_MOVES): Control[] {
+export function faceControls(lm: Pt[], s: FaceParams, moves: Moves = NO_MOVES, tuck = 0): Control[] {
   const F = faceFrame(lm), W = F.width
   const loc = (p: Pt) => { const x = p.x - F.centre.x, y = p.y - F.centre.y; return { x: (x * F.ux.x + y * F.ux.y) / W, y: (x * F.uy.x + y * F.uy.y) / W } }
   const toWorld = (x: number, y: number): Pt => ({ x: (x * F.ux.x + y * F.uy.x) * W, y: (x * F.ux.y + y * F.uy.y) * W })
@@ -49,6 +52,10 @@ export function faceControls(lm: Pt[], s: FaceParams, moves: Moves = NO_MOVES): 
     out.push({ p: lm[i], d: toWorld(dx, dy) })
   }
   const chinTip = loc(lm[152]), mouth = loc(mid(lm[13], lm[14])), jawY = (loc(lm[172]).y + loc(lm[397]).y) / 2
+  // A smile lifts and widens the corners most and dips the middle a touch, so the lips bend into a curve.
+  const longer = 0.05 * s.lips + 0.2 * s.lipLength
+  const half = Math.abs(loc(lm[291]).x - loc(lm[61]).x) / 2 || 1, glad = Math.max(0, s.smile)
+  const smile = (x: number) => { const t = Math.min(1, Math.abs(x - mouth.x) / half) ** 1.8; return { x: Math.sign(x - mouth.x) * t * (0.012 * s.smile + 0.026 * glad), y: (0.008 * (1 - t) - 0.055 * t) * s.smile } }
   const midX = (loc(lm[234]).x + loc(lm[454]).x) / 2
 
   // How far the face outline moves sideways at height y, per unit of distance from the middle.
@@ -60,20 +67,33 @@ export function faceControls(lm: Pt[], s: FaceParams, moves: Moves = NO_MOVES): 
   }
   for (const [ring, iris, part] of [[EYE_R, IRIS_R, 'eyeR'], [EYE_L, IRIS_L, 'eyeL']] as const) {
     const c = loc(mid(lm[ring[0]], lm[ring[8]])), k = 0.2 * s.eyes
-    for (const i of [...ring, ...iris]) { const q = loc(lm[i]); add(i, (q.x - c.x) * k, (q.y - c.y) * k, part) }
+    ;[...ring, ...iris].forEach((i, n) => { const q = loc(lm[i]); add(i, (q.x - c.x) * k, (q.y - c.y) * k - (n > 8 && n < 16 ? 0.007 * glad : 0), part) }) // a real smile lifts the lower lids
   }
-  for (const i of BROW_R) add(i, 0, -0.012 * s.eyes, 'browR')
-  for (const i of BROW_L) add(i, 0, -0.012 * s.eyes, 'browL')
+  // Both lists run along the top of the brow and back underneath, so i and 9 - i face each other.
+  for (const [ids, part] of [[BROW_R, 'browR'], [BROW_L, 'browL']] as const) ids.forEach((i, n) => {
+    const q = loc(lm[i]), m = loc(mid(lm[i], lm[ids[9 - n]]))
+    add(i, 0, (q.y - m.y) * (s.brows > 0 ? 0.6 : 0.5) * s.brows - 0.012 * s.eyes, part)
+  })
   const noseX = loc(lm[1]).x
   for (const i of NOSE_MID) add(i, 0, 0, 'nose', BRIDGE[i] ?? 1)
   for (const i of NOSE_SIDE) add(i, (loc(lm[i]).x - noseX) * 0.24 * s.nose, 0, 'nose', i === 198 || i === 420 ? 0.8 : 1)
-  for (const i of LIPS_INNER) add(i, (loc(lm[i]).x - mouth.x) * 0.05 * s.lips, 0, 'mouth')
+  for (const i of LIPS_INNER) { const q = loc(lm[i]), m = smile(q.x); add(i, (q.x - mouth.x) * longer + m.x, m.y, 'mouth') }
   for (const i of LIPS_OUTER) {
     const q = loc(lm[i])
     const edge = 1 - smoothstep(0.1, 0.2, Math.abs(q.x - mouth.x)) // corners stay put vertically
-    add(i, (q.x - mouth.x) * 0.05 * s.lips, (q.y - mouth.y) * 0.36 * s.lips * edge, 'mouth')
+    const m = smile(q.x)
+    add(i, (q.x - mouth.x) * longer + m.x, (q.y - mouth.y) * 0.36 * s.lips * edge + m.y, 'mouth')
   }
-  for (const i of CHEEKS) { const q = loc(lm[i]); const side = q.x - midX; add(i, side * inward(q.y) * smoothstep(0.05, 0.48, Math.abs(side)), 0) }
+  for (const i of CHEEKS) { const q = loc(lm[i]); const side = q.x - midX; add(i, side * inward(q.y) * smoothstep(0.05, 0.48, Math.abs(side)), -0.02 * glad) }
+  // Draw what hangs below the jaw up behind it and in from the sides; the jawline itself stays.
+  if (tuck) for (const i of JAW) {
+    // Full strength under the chin, nothing at the corners of the jaw, so the jaw keeps a clean line.
+    const q = loc(lm[i]), k = tuck * (1 - smoothstep(0.35, 1, Math.abs(q.x - chinTip.x) / (Math.abs(loc(lm[397]).x - loc(lm[172]).x) / 2 || 1)))
+    for (const [below, up] of [[0.1, 0.028], [0.2, 0.05]]) {
+      const w = toWorld(0, below)
+      out.push({ p: { x: lm[i].x + w.x, y: lm[i].y + w.y }, d: toWorld(-(q.x - chinTip.x) * 0.14 * k, -up * k) })
+    }
+  }
   return out
 }
 
@@ -85,11 +105,11 @@ export const isNeutral = (s: FaceParams) => Object.values(s).every((v) => Math.a
  * pinned in place, so editing one person leaves the one beside them alone. `hairTop` is how high the
  * hair reaches, where 1 is the top of the face; volume lifts the crown between the two.
  */
-export function faceField(lm: Pt[], s: FaceParams, grid = 144, volume = 0, others: readonly Pt[][] = [], hairTop = 1.5, moves: Moves = NO_MOVES): Field | null {
-  const moved = Object.values(moves).some((m) => Math.abs(m.x) + Math.abs(m.y) > 1e-3), shape = moved || !isNeutral(s)
+export function faceField(lm: Pt[], s: FaceParams, grid = 144, volume = 0, others: readonly Pt[][] = [], hairTop = 1.5, moves: Moves = NO_MOVES, tuck = 0): Field | null {
+  const moved = Object.values(moves).some((m) => Math.abs(m.x) + Math.abs(m.y) > 1e-3), shape = moved || tuck > 1e-3 || !isNeutral(s)
   if (!shape && Math.abs(volume) < 1e-3) return null
   const F = faceFrame(lm), W = F.width, reach = W * 0.55
-  const c = shape ? faceControls(lm, s, moves) : [], own = c.length
+  const c = shape ? faceControls(lm, s, moves, tuck) : [], own = c.length
   if (shape) for (const o of others) for (const i of OVAL) {
     const p = o[i]
     if (OVAL.some((j) => Math.hypot(lm[j].x - p.x, lm[j].y - p.y) < reach) && c.every((q) => Math.hypot(q.p.x - p.x, q.p.y - p.y) > W * 0.03)) c.push({ p, d: { x: 0, y: 0 } })
@@ -130,7 +150,7 @@ export function faceField(lm: Pt[], s: FaceParams, grid = 144, volume = 0, other
     const o = (gy * grid + gx) * 2
     f.data[o] = dx; f.data[o + 1] = dy
   }
-  // Two faces almost touching, or features moved towards each other, leave little room to blend. Ease off rather than let the picture fold.
-  if (volume || moved || n > own) for (let t = 0; t < 12 && minJacobian(f) < 0.15; t++) for (let i = 0; i < f.data.length; i++) f.data[i] *= 0.85
+  // Two faces almost touching, or several strong changes in one spot, leave little room to blend. Ease off rather than let the picture fold.
+  if (volume || shape) for (let t = 0; t < 12 && minJacobian(f) < 0.15; t++) for (let i = 0; i < f.data.length; i++) f.data[i] *= 0.85
   return f
 }

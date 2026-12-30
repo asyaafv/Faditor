@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { EMPTY_DOC, Engine, type Doc } from './engine/engine'
-import { pushDab, restoreDab } from './engine/field'
+import { pushDab, restoreDab, slimDab } from './engine/field'
+import type { Stroke } from './engine/remove'
 import { emptyFix, fixDab } from './engine/matte'
 import { exportName } from './engine/tiles'
 import { faceFrame } from './engine/face'
 import { DEFAULT_FACE, FACE_KEYS, NO_MOVES, editFaces, type BgMode, type FaceEdit, type Field, type Fix, type MoveKey, type Params, type Pt } from './engine/types'
+import { DOC_PARTS } from './engine/parts'
 import { useHistory } from './history'
+import { Gallery } from './Gallery'
+import { keep } from './store'
 import { Stage, type Brush, type Tag } from './Stage'
 
-type Tab = 'shape' | 'push' | 'skin' | 'eyes' | 'makeup' | 'hair' | 'back' | 'colour'
+type Tab = 'shape' | 'push' | 'skin' | 'eyes' | 'makeup' | 'hair' | 'erase' | 'back' | 'colour'
 const TABS: [Tab, string, string][] = [
   ['shape', 'Reshape', 'M12 3c4 0 6.5 3 6.5 7.5S15.5 21 12 21s-6.5-6-6.5-10.5S8 3 12 3zM9.5 10h.01M14.5 10h.01M10 15q2 1.5 4 0'],
   ['skin', 'Skin', 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16v4M17 18h4'],
@@ -16,6 +20,7 @@ const TABS: [Tab, string, string][] = [
   ['makeup', 'Makeup', 'M9 11V5.5L14 3v8M7.5 11h8v4h-8zM8.5 15h6v6h-6z'],
   ['hair', 'Hair', 'M5 20c-1-6-1-9 0-11 1.5-4 4-5.500 7-5.500s5.500 1.500 7 5.500c1 2 1 5 0 11M8.500 20c.5-3 .2-5-.5-7 3 0 5-1.500 6-4 .5 2 1.500 3 3 4-.8 2-1 4-.5 7'],
   ['push', 'Push', 'M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3'],
+  ['erase', 'Remove', 'M4 15l9-9 7 7-6 6H8zM8.5 10.500l7 7M4 20h16'],
   ['back', 'Background', 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9h.01'],
   ['colour', 'Light', 'M12 8a4 4 0 100 8 4 4 0 000-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6L19 19M5 19l1.400-1.400M17.6 6.4L19 5'],
 ]
@@ -34,7 +39,7 @@ const PALETTE: Record<Col, [string, string][]> = {
   irisColor: [['#5b8fb5', 'Blue'], ['#6f9a6a', 'Green'], ['#8b7a4a', 'Hazel'], ['#8c9aa6', 'Grey'], ['#8a5530', 'Amber'], ['#8a78b8', 'Violet']],
   hairColor: [['#1f1a1d', 'Black'], ['#4a2e22', 'Dark brown'], ['#8a4b2d', 'Chestnut'], ['#a83e22', 'Copper'], ['#b98a56', 'Honey'], ['#d8b077', 'Blonde'], ['#7a2036', 'Burgundy'], ['#d987ae', 'Pink'], ['#9b83cf', 'Lavender'], ['#3f6fa8', 'Blue']],
 }
-const FACE_LABEL = { faceWidth: ['Face width', 'Slimmer', 'Wider'], jaw: ['Jaw', 'Softer', 'Stronger'], chin: ['Chin', 'Shorter', 'Longer'], nose: ['Nose', 'Narrower', 'Wider'], eyes: ['Eyes', 'Smaller', 'Bigger'], lips: ['Lips', 'Thinner', 'Fuller'] } as const
+const FACE_LABEL = { faceWidth: ['Face width', 'Slimmer', 'Wider'], jaw: ['Jaw', 'Softer', 'Stronger'], chin: ['Chin', 'Shorter', 'Longer'], nose: ['Nose', 'Narrower', 'Wider'], eyes: ['Eyes', 'Smaller', 'Bigger'], lips: ['Lips', 'Thinner', 'Fuller'], lipLength: ['Lip length', 'Shorter', 'Longer'], smile: ['Smile', 'Less', 'More'], brows: ['Eyebrows', 'Thinner', 'Thicker'] } as const
 type Part = 'eyes' | 'brows' | 'nose' | 'mouth'
 const PARTS: [Part, string][] = [['eyes', 'Eyes'], ['brows', 'Brows'], ['nose', 'Nose'], ['mouth', 'Lips']]
 type Side = 'both' | 'left' | 'right'
@@ -72,11 +77,11 @@ export function App() {
   const [photo, setPhoto] = useState<{ name: string; w: number; h: number; png: boolean } | null>(null)
   const [found, setFound] = useState<'looking' | 'done' | 'failed'>('looking')
   const [tab, setTab] = useState<Tab>('shape')
-  const [push, setPush] = useState({ mode: 'push' as 'push' | 'restore', size: 30, strength: 50 })
+  const [push, setPush] = useState({ mode: 'push' as 'push' | 'slim' | 'restore', size: 30, strength: 50 })
   const [skinMode, setSkinMode] = useState<'smooth' | 'heal'>('smooth')
   const [healSize, setHealSize] = useState(20)
   const [area, setArea] = useState<Area>('lips')
-  const [shapeMode, setShapeMode] = useState<'size' | 'move'>('size')
+  const [shapeMode, setShapeMode] = useState<'size' | 'move' | 'body'>('size')
   const [part, setPart] = useState<Part>('eyes')
   const [side, setSide] = useState<Side>('both')
   const [who, setWho] = useState<number | 'all'>(0)
@@ -86,6 +91,9 @@ export function App() {
   const [note, setNote] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [ready, setReady] = useState<File | null>(null)
+  const [marks, setMarks] = useState<Stroke[]>([])
+  const [eraser, setEraser] = useState(25)
+  const [gallery, setGallery] = useState(false)
   const [offline, setOffline] = useState(false)
   const [before, setBefore] = useState(false)
   const [drag, setDrag] = useState(false)
@@ -97,7 +105,7 @@ export function App() {
     frame.current ||= requestAnimationFrame(() => { frame.current = 0; if (pending.current) engine.current?.setDoc(pending.current, live.current); pending.current = null })
   }, [])
   const flush = useCallback(() => { if (pending.current) { engine.current?.setDoc(pending.current); pending.current = null } }, [])
-  const { h, run } = useHistory<Doc>(EMPTY_DOC, show)
+  const { h, run } = useHistory<Doc>(EMPTY_DOC, DOC_PARTS, show)
   const doc = h.now, P = doc.params
   const settle = useCallback(() => h.settle(), [h])
   const set = (p: Partial<Params>, key: string | null = null) => run((x) => x.set({ ...x.now, params: { ...x.now.params, ...p } }, key))
@@ -120,7 +128,7 @@ export function App() {
       return setNote(/too large/.test((e as Error).message) ? (e as Error).message : 'That file could not be opened as a photo.')
     }
     pending.current = null
-    run((x) => { x.now = EMPTY_DOC; x.past = []; x.future = []; x.settle() })
+    run((x) => x.reset(EMPTY_DOC)); setMarks([])
     setPhoto({ name: f.name, w: engine.current.width, h: engine.current.height, png: f.type === 'image/png' })
     setFound('looking'); setWho(0); setThumbs([]); setEdge((v) => ({ ...v, mode: 'off' })); setBusy('Finding people in your photo…')
     await new Promise((r) => setTimeout(r, 50)) // let the photo appear before the models take the main thread
@@ -135,7 +143,7 @@ export function App() {
     setBusy(null)
   }, [run])
 
-  const undo = useCallback(() => run((x) => x.undo()), [run]), redo = useCallback(() => run((x) => x.redo()), [run])
+  const undo = useCallback(() => run((x) => x.undo(who)), [run, who]), redo = useCallback(() => run((x) => x.redo(who)), [run, who])
   useEffect(() => { flush(); engine.current?.draw(before) }, [before, flush])
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -153,20 +161,26 @@ export function App() {
     const a = document.createElement('a')
     a.href = URL.createObjectURL(f); a.download = f.name; a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 60000)
-    setReady(null); setNote(`Saved ${photo!.w} × ${photo!.h}.`)
+    setReady(null); setNote(`Downloaded ${f.name}.`)
   }
   const share = async (f: File) => {
     try { await navigator.share({ files: [f] }); setReady(null) }
     catch (e) { if ((e as Error).name !== 'AbortError') setNote('Sharing did not work. Use Download instead.') } // closing the share sheet is fine
   }
+  const canShare = (f: File) => matchMedia('(pointer: coarse)').matches && !!navigator.canShare?.({ files: [f] })
   const save = async (type: 'image/jpeg' | 'image/png') => {
     setSaving(false); setBusy('Saving at full size…'); setNote(null); setReady(null)
     try {
       flush()
       const blob = await engine.current!.export(type, (f) => setBusy(`Saving at full size… ${Math.round(f * 100)}%`))
       const f = new File([blob], exportName(photo!.name, type), { type })
+      try {
+        const c = canvas.current!, t = document.createElement('canvas'), z = 360 / Math.min(c.width, c.height)
+        t.width = Math.round(c.width * z); t.height = Math.round(c.height * z); t.getContext('2d')!.drawImage(c, 0, 0, t.width, t.height)
+        await keep(f, photo!.w, photo!.h, await new Promise<Blob>((ok, no) => t.toBlob((b) => (b ? ok(b) : no(new Error('thumbnail'))), 'image/jpeg', 0.85)))
+      } catch (e) { console.warn('Not added to the gallery:', e) } // full or blocked storage must not stop the save itself
       // On a phone the share sheet is the way into the photo library, and it only opens from a fresh tap.
-      if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [f] })) setReady(f)
+      if (canShare(f)) setReady(f)
       else download(f)
     } catch (e) { setNote((e as Error).message) }
     setBusy(null)
@@ -191,12 +205,13 @@ export function App() {
         const w = work.current
         if (!w) return
         if (push.mode === 'push') pushDab(w.field, { x: from.x, y: from.y, dx: p.x - from.x, dy: p.y - from.y, radius, strength: k })
+        else if (push.mode === 'slim') slimDab(w.field, p.x, p.y, radius, k * (p === from ? 1 : Math.min(1, Math.hypot(p.x - from.x, p.y - from.y) / (radius * 0.35))))
         else restoreDab(w.field, p.x, p.y, radius, 0.08 + k * 0.35)
         show({ ...w.base, brush: { ...w.field } }) // a new object marks the texture as changed
       }
       return {
         radius: base, min: 0.006,
-        start: (p, r) => { const b = h.now.brush ?? engine.current!.newBrushField(); work.current = { base: h.now, field: { ...b, data: b.data.slice() } }; if (push.mode === 'restore') dab(p, p, r) },
+        start: (p, r) => { const b = h.now.brush ?? engine.current!.newBrushField(); work.current = { base: h.now, field: { ...b, data: b.data.slice() } }; if (push.mode !== 'push') dab(p, p, r) },
         move: dab,
         end: () => { const w = work.current; work.current = null; if (w) run((x) => x.set({ ...w.base, brush: w.field })) },
         cancel: () => { const w = work.current; work.current = null; if (w) show(w.base) },
@@ -214,8 +229,14 @@ export function App() {
         radius: base, min: 0.0015, start: (p, r) => { any = false; h.settle(); spot(p, r) },
         move: (p, _, r) => { if (last && Math.hypot(p.x - last.x, p.y - last.y) > r * 0.9) spot(p, r) },
         end: () => h.settle(),
-        cancel: () => { h.settle(); if (any) run((x) => { x.undo(); x.future = [] }) },
+        cancel: () => { h.settle(); if (any) run((x) => x.drop()) },
       }
+    }
+    if (tab === 'erase') return {
+      radius: 0.004 + (eraser / 100) ** 1.5 * 0.15, min: 0.002,
+      start: (p, r) => setMarks((m) => [...m, { pts: [p], r }]),
+      move: (p) => setMarks((m) => [...m.slice(0, -1), { ...m[m.length - 1], pts: [...m[m.length - 1].pts, p] }]),
+      end: () => {}, cancel: () => setMarks((m) => m.slice(0, -1)),
     }
     if (tab === 'back' && edge.mode !== 'off') {
       const base = 0.006 + (edge.size / 100) ** 1.5 * 0.2
@@ -235,7 +256,17 @@ export function App() {
       }
     }
     return null
-  }, [photo, busy, tab, push, skinMode, healSize, edge, h, run, show, flush])
+  }, [photo, busy, tab, push, skinMode, healSize, edge, eraser, h, run, show, flush])
+  const erase = async () => {
+    flush(); setBusy('Removing…'); setNote(null)
+    await new Promise((r) => setTimeout(r, 50)) // show the message before the work starts
+    try {
+      const r = engine.current!.erase(marks)
+      if (r) run((x) => x.set({ ...x.now, heals: [...x.now.heals, r] })); else setNote('There is not enough around it to fill the gap. Mark a smaller area.')
+      setMarks([])
+    } catch (e) { console.error(e); setNote('That could not be removed. Try a smaller area.') }
+    setBusy(null)
+  }
   const fixing = tab === 'back' && edge.mode !== 'off' && P.bg !== 'none'
   useEffect(() => { if (engine.current && engine.current.showCut !== fixing) { engine.current.showCut = fixing; flush(); engine.current.draw() } }, [fixing, flush])
 
@@ -272,21 +303,24 @@ export function App() {
   const panel: Record<Tab, ReactNode> = {
     shape: <>
       {noFace && missing('No face found. A clear, front-facing photo works best. You can still use Push.')}
-      <Choice<'size' | 'move'> label="Reshape mode" value={shapeMode} options={[['size', 'Size and shape'], ['move', 'Move']]} onChange={setShapeMode} />
+      <Choice<'size' | 'move' | 'body'> label="Reshape mode" value={shapeMode} options={[['size', 'Face shape'], ['move', 'Move features'], ['body', 'Body']]} onChange={setShapeMode} />
       {shapeMode === 'move' ? <>
         <Choice<Part> label="Feature to move" value={part} options={PARTS} onChange={setPart} />
         {pair && <Choice<Side> label="Which side" value={side} options={[['both', 'Both'], ['left', 'Left one'], ['right', 'Right one']]} onChange={setSide} />}
         <div className="grid moving">{shift('Up and down', 'y', -1, ['Down', 'Up'])}{shift('Left and right', 'x', 1, ['Left', 'Right'])}</div>
         {pair && <p className="hint">Left and right as you see them in the photo.</p>}
         <button className="soft" disabled={mine.move === NO_MOVES} onClick={() => setFace(() => ({ move: NO_MOVES }))}>Put features back</button>
+      </> : shapeMode === 'body' ? <>
+        <div className="grid">{fs('Body width', 'slim', { min: -100, ends: ['Slimmer', 'Wider'] })}{fs('Waist', 'waist', { min: -100, ends: ['Slimmer', 'Wider'] })}{fs('Waist height', 'waistAt', { ends: ['Higher', 'Lower'], neutral: 50, off: !mine.waist })}</div>
+        <p className="hint">Works from the shoulders down. For just an arm or leg, use Push, then Slim.</p>
       </> : <div className="grid">{FACE_KEYS.map((k) => {
         const [label, a, b] = FACE_LABEL[k]
         return <Slider key={k} label={label} ends={[a, b]} disabled={noFace} value={pct(mine.shape[k])} onChange={(v) => setFace((f) => ({ shape: { ...f.shape, [k]: v / 100 } }), k)} onSettle={settle} />
-      })}</div>}
+      })}{fs('Slim double chin', 'tuck')}</div>}
     </>,
     push: <>
-      <Choice<'push' | 'restore'> label="Push mode" value={push.mode} options={[['push', 'Push'], ['restore', 'Restore']]} onChange={(mode) => setPush({ ...push, mode })} />
-      <p className="hint">{push.mode === 'push' ? 'Drag from an edge to move it. Small, slow strokes look best.' : 'Brush over an area to undo pushes there.'}</p>
+      <Choice<'push' | 'slim' | 'restore'> label="Push mode" value={push.mode} options={[['push', 'Push'], ['slim', 'Slim'], ['restore', 'Restore']]} onChange={(mode) => setPush({ ...push, mode })} />
+      <p className="hint">{push.mode === 'push' ? 'Drag from an edge to move it. Small, slow strokes look best.' : push.mode === 'slim' ? 'Paint along the middle of an arm, leg or waist to slim it. Make the circle a bit wider than it.' : 'Brush over an area to undo pushing and slimming there.'}</p>
       <div className="grid">
         <Slider label="Brush size" min={1} neutral={1} value={push.size} onChange={(size) => setPush({ ...push, size })} onSettle={settle} />
         <Slider label="Strength" min={5} neutral={5} value={push.strength} onChange={(strength) => setPush({ ...push, strength })} onSettle={settle} />
@@ -311,7 +345,7 @@ export function App() {
     makeup: <>
       {noFace && missing('No face found, so makeup is off.')}
       <Choice<Area> label="Makeup area" value={area} options={AREAS} onChange={setArea} />
-      {area === 'lips' && <>{colour('Lipstick', 'lipColor', 'lips')}<div className="grid">{fs('Lipstick', 'lips')}{fs('Gloss', 'gloss')}</div></>}
+      {area === 'lips' && <>{colour('Lipstick', 'lipColor', 'lips')}<div className="grid">{fs('Lipstick', 'lips')}{fs('Gloss', 'gloss')}{fs('Whiten teeth', 'teeth')}</div></>}
       {area === 'eyes' && <>
         {colour('Eyeshadow', 'shadowColor', 'shadow')}<div className="grid">{fs('Eyeshadow', 'shadow')}{fs('Mascara', 'lashes')}</div>
         {colour('Eyeliner', 'linerColor', 'liner')}<div className="grid">{fs('Eyeliner', 'liner')}{fs('Wing', 'wing', { off: !mine.liner })}</div>
@@ -324,6 +358,11 @@ export function App() {
       {noFace && missing('No face found, so the hair tools are off.')}
       {colour('Hair colour', 'hairColor', 'hairTint')}
       <div className="grid">{fs('Colour', 'hairTint')}{fs('Shine', 'shine')}{fs('Smooth frizz', 'sleek')}{fs('Tidy flyaways', 'flyaway')}{fs('Volume', 'volume', { min: -100, ends: ['Flatter', 'Fuller'] })}</div>
+    </>,
+    erase: <>
+      <p className="hint">Paint over what should go, or draw a loop around it. Cover all of it, shadow too, then press Remove it.</p>
+      <div className="grid"><Slider label="Brush size" min={1} neutral={1} value={eraser} onChange={setEraser} onSettle={settle} /></div>
+      <div className="acts"><button className="main" disabled={!marks.length || !!busy} onClick={() => void erase()}>Remove it</button><button className="soft" disabled={!marks.length || !!busy} onClick={() => setMarks([])}>Clear marks</button></div>
     </>,
     back: noPerson ? missing('No person found, so the background cannot be separated.') : <>
       <Choice<BgMode> label="Background" value={P.bg} options={[['none', 'Original'], ['blur', 'Blur'], ['color', 'Colour'], ['image', 'Picture']]} onChange={(bg) => { if (bg === 'image' && P.bgImage === null) bgFile.current!.click(); else set({ bg }) }} />
@@ -354,11 +393,12 @@ export function App() {
         <h1><img src="./icon.svg" alt="" width="26" height="26" /><span>Petal</span></h1>
         {photo && <>
           <div className="tools">
-            <button className="icon" aria-label="Undo" title="Undo" disabled={!h.past.length || !!busy} onClick={undo}><Icon d="M8 5L4 9l4 4M4 9h10a5 5 0 010 10h-3" /></button>
-            <button className="icon" aria-label="Redo" title="Redo" disabled={!h.future.length || !!busy} onClick={redo}><Icon d="M16 5l4 4-4 4M20 9H10a5 5 0 000 10h3" /></button>
-            <button className="text" disabled={doc === EMPTY_DOC || !!busy} onClick={() => run((x) => x.set(EMPTY_DOC))}>Reset</button>
+            <button className="icon" aria-label="Undo" title="Undo" disabled={!h.canUndo(who) || !!busy} onClick={undo}><Icon d="M8 5L4 9l4 4M4 9h10a5 5 0 010 10h-3" /></button>
+            <button className="icon" aria-label="Redo" title="Redo" disabled={!h.canRedo(who) || !!busy} onClick={redo}><Icon d="M16 5l4 4-4 4M20 9H10a5 5 0 000 10h3" /></button>
+            <button className="text" disabled={doc === EMPTY_DOC || !!busy} onClick={() => run((x) => x.set(EMPTY_DOC, null, true))}>Reset</button>
           </div>
           <div className="tools">
+            <button className="icon" aria-label="Your gallery" title="Your gallery" disabled={!!busy} onClick={() => setGallery(true)}><Icon d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" /></button>
             <button className="icon" aria-label="Open another photo" title="Open another photo" disabled={!!busy} onClick={() => file.current!.click()}><Icon d="M4 7h5l2 2h9v10H4zM12 12v4M10 14h4" /></button>
             <div className="menu" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setSaving(false) }}>
               <button className="main" disabled={!!busy} aria-expanded={saving} onClick={() => setSaving((v) => !v)}>Save</button>
@@ -372,17 +412,19 @@ export function App() {
         </>}
       </header>
       <main>
-        <Stage canvas={canvas} size={photo} brush={brush} label={before ? 'Original photo' : 'Edited photo'} tags={tags} onTap={onTap} />
+        <Stage canvas={canvas} size={photo} brush={brush} label={before ? 'Original photo' : 'Edited photo'} tags={tags} marks={tab === 'erase' && !before ? marks : []} onTap={onTap} />
         {!photo && <div className="welcome">
           <img src="./icon.svg" alt="" width="76" height="76" />
           <h2>Edit a photo</h2>
           <p>Reshape, retouch, makeup, hair and backgrounds.</p>
           <button className="main big" disabled={!!busy} onClick={() => file.current!.click()}>Choose a photo</button>
+          <button className="soft" disabled={!!busy} onClick={() => setGallery(true)}>Your gallery</button>
           <small>JPG or PNG. Your photo stays on this device.{offline && ' Ready to use offline.'}</small>
         </div>}
         {photo && <button className="compare" disabled={!!busy} aria-pressed={before} {...hold}>{before ? 'Before' : 'Hold for before'}</button>}
         <div className="toast" role="status">{busy ? <span><i />{busy}</span> : note ? <span>{note}<button aria-label="Dismiss" onClick={() => setNote(null)}>×</button></span>
           : ready && <span className="ready">Photo ready<button className="act" onClick={() => void share(ready)}>Save or share</button><button className="act" onClick={() => download(ready)}>Download</button><button aria-label="Dismiss" onClick={() => setReady(null)}>×</button></span>}</div>
+        {gallery && <Gallery onClose={() => setGallery(false)} onEdit={(f) => void open(f)} onDownload={download} onShare={canShare(new File([''], 'a.jpg', { type: 'image/jpeg' })) ? (f) => void share(f) : null} />}
         {drag && <div className="drop">Drop your photo</div>}
       </main>
       {photo && <aside>

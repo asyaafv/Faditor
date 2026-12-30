@@ -16,7 +16,8 @@ uniform float uAspect;   // height / width
 // uFlow: rg strand direction. uSleek: rgb backdrop without flyaways, a where flyaways sit
 uniform sampler2D uSrc, uCoefA, uCoefB, uFine, uMask, uPlate, uBlur, uBgImg, uBrush, uOwner, uFix, uFlow, uSleek;
 uniform sampler2DArray uFace, uMakeup;
-uniform vec4 uFaceBox[N], uBrushBox; uniform bool uHasBrush, uHasFix, uStillBg, uShowCut;
+uniform vec4 uFaceBox[N * 2], uBrushBox; // each face, then each body
+uniform bool uHasBrush, uHasFix, uStillBg, uShowCut;
 uniform int uFaces;
 uniform float uBright, uContrast, uWarm, uSat, uFeather;
 uniform int uBg; uniform vec3 uBgColor; uniform vec4 uCover;
@@ -27,6 +28,7 @@ uniform vec4 uAmtA[N];   // lips, shadow, liner, lashes
 uniform vec4 uAmtB[N];   // blush, contour, highlight, brows
 uniform vec4 uAmtC[N];   // white, iris, under, define
 uniform vec4 uAmtD[N];   // wing, gloss, iris tint, -
+uniform vec4 uAmtE[N];   // teeth, double chin, -, -
 uniform vec4 uHair[N];   // tint, sleek, flyaway, shine
 uniform vec4 uRef[N];    // typical brightness of lips, iris, hair; strand sample spacing
 uniform vec3 uSkinMean[N], uHairMean[N], uLipC[N], uShadowC[N], uLinerC[N], uBlushC[N], uBrowC[N], uIrisC[N], uHairC[N];
@@ -137,12 +139,24 @@ vec3 faceFx(vec3 c, vec2 uv, vec2 p, vec4 m){
   for (int i = 0; i < uFaces; i++) {
     vec2 b = (p - uBox[i].xy) / uBox[i].z;
     if (b.x < 0. || b.y < 0. || b.x > 1. || b.y > 1.) continue;
-    vec4 A = uAmtA[i], B = uAmtB[i], C = uAmtC[i], D = uAmtD[i];
-    if (dot(A + B + C + D, vec4(1.)) <= 0.) continue;
+    vec4 A = uAmtA[i], B = uAmtB[i], C = uAmtC[i], D = uAmtD[i], E = uAmtE[i];
+    if (dot(A + B + C + D + E, vec4(1.)) <= 0.) continue;
     float lod = uBox[i].w, z = float(i * ${LAYERS});
     vec4 ma = textureLod(uMakeup, vec3(b, z), lod), mb = textureLod(uMakeup, vec3(b, z + 1.), lod), mc = textureLod(uMakeup, vec3(b, z + 2.), lod);
-    float wing = textureLod(uMakeup, vec3(b, z + 3.), lod).r;
+    vec4 md = textureLod(uMakeup, vec3(b, z + 3.), lod); float wing = md.r;
     vec3 mean = uSkinMean[i]; float ml = luma(mean);
+    if (E.y > 0.) {
+      // Even the folds under the jaw out into one soft shadow, as a makeup artist would.
+      float l = luma(texture(uCoefA, uv).rgb * c + texture(uCoefB, uv).rgb);
+      c *= mix(1., clamp(ml * .66 / max(l, .03), .6, 1.25), md.b * m.g * E.y * .7 * bare);
+    }
+    if (E.x > 0.) {
+      // Teeth are the bright parts of the open mouth that are clearly less red than this person's skin.
+      float red = (c.r - c.g) / max(c.r, .05), skinRed = max((mean.r - mean.g) / max(mean.r, .05), .16), l = luma(c);
+      float tooth = md.a * (1. - smoothstep(.6, 1.05, red / skinRed)) * smoothstep(.3, .55, l / max(ml, .05));
+      vec3 w = pow(clamp(mix(c, vec3(l), .75), 0., 1.), vec3(.78));
+      c = mix(c, min(w, vec3(.95)), tooth * E.x * .85);
+    }
     if (C.z > 0.) { vec3 base = texture(uCoefA, uv).rgb * c + texture(uCoefB, uv).rgb; c += clamp(mean * .97 - base, vec3(-.03), vec3(.22)) * mc.b * C.z * .8 * bare; }
     if (B.y > 0.) c *= mix(vec3(1.), vec3(.66, .55, .49), mb.g * B.y * .75 * bare);
     if (B.x > 0.) { vec3 t = uBlushC[i] * luma(c) / max(luma(uBlushC[i]), .05); c = mix(c, clamp(t * .97, 0., 1.), mb.r * B.x * .55 * bare); }
@@ -186,7 +200,7 @@ void main(){
   vec2 p = vec2(uv.x, uv.y * uAspect), d = vec2(0.);
   if (uHasBrush) d = brushAt(p);
   vec2 pb = p + d;
-  for (int i = 0; i < uFaces; i++) d += faceAt(i, pb);
+  for (int i = 0; i < uFaces * 2; i++) d += faceAt(i, pb);
   vec2 q = uv + vec2(d.x, d.y / uAspect);
   vec4 s = src(q), m = texture(uMask, q);
   float raw = fixedAlpha(m.r, q);

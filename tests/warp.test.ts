@@ -1,6 +1,7 @@
+import { bodyField, findBody } from '../src/engine/body'
 import { describe, expect, it } from 'vitest'
 import { MOVE_RANGE, faceControls, faceField, faceFrame } from '../src/engine/face'
-import { emptyField, minJacobian, outputToSource, pushDab, restoreDab, sampleField } from '../src/engine/field'
+import { emptyField, minJacobian, outputToSource, pushDab, slimDab, restoreDab, sampleField } from '../src/engine/field'
 import { solveSPD } from '../src/engine/rbf'
 import { FACE_KEYS, MOVE_KEYS, NEUTRAL_SHAPE, NO_MOVES, type FaceParams, type Moves, type Pt } from '../src/engine/types'
 import landmarks from './landmarks.json'
@@ -29,7 +30,7 @@ describe('face reshape', () => {
 
   it('never folds, at every extreme and combination of extremes', () => {
     for (const k of FACE_KEYS) for (const v of [-1, 1]) expect(minJacobian(faceField(face, only({ [k]: v }), 96)!), `${k} ${v}`).toBeGreaterThan(0.2)
-    for (let bits = 0; bits < 64; bits++) {
+    for (let bits = 0; bits < 1 << FACE_KEYS.length; bits++) {
       const s = Object.fromEntries(FACE_KEYS.map((k, i) => [k, bits & (1 << i) ? 1 : -1])) as FaceParams
       expect(minJacobian(faceField(face, s, 72)!), JSON.stringify(s)).toBeGreaterThan(0.1)
     }
@@ -44,6 +45,16 @@ describe('face reshape', () => {
     expect(moved(only({ nose: -1 }), 129).x).toBeGreaterThan(0)
     expect(moved(only({ eyes: 1 }), 159).y).toBeLessThan(0)
     expect(moved(only({ lips: 1 }), 17).y).toBeGreaterThan(0)
+    expect(moved(only({ lipLength: 1 }), 61).x).toBeLessThan(0); expect(moved(only({ lipLength: 1 }), 291).x).toBeGreaterThan(0); expect(moved(only({ lipLength: -1 }), 61).x).toBeGreaterThan(0)
+  })
+
+  it('smiles by lifting and widening the corners evenly, and turns them down the other way', () => {
+    const at = (v: number, i: number) => faceControls(face, only({ smile: v })).find((c) => c.p === face[i])!.d, { uy } = faceFrame(face)
+    const down = (d: { x: number; y: number }) => d.x * uy.x + d.y * uy.y
+    expect(at(1, 61).x).toBeLessThan(0); expect(at(1, 291).x).toBeGreaterThan(0)
+    expect(down(at(1, 61))).toBeLessThan(0); expect(down(at(1, 61))).toBeCloseTo(down(at(1, 291)), 2)
+    expect(down(at(1, 13))).toBeGreaterThanOrEqual(0)
+    expect(down(at(-1, 61))).toBeGreaterThan(0)
   })
 
   it('follows a tilted head', () => {
@@ -115,4 +126,52 @@ describe('push brush', () => {
 it('solves a symmetric system', () => {
   const x = solveSPD(new Float64Array([4, 1, 1, 3]), new Float64Array([1, 2]), 2, 1)
   expect(x[0]).toBeCloseTo(1 / 11); expect(x[1]).toBeCloseTo(7 / 11)
+})
+
+describe('double chin and brows', () => {
+  it('draws the area under the chin up, keeps the jawline and never folds', () => {
+    const f = faceField(face, NEUTRAL_SHAPE, 144, 0, [], 1.5, NO_MOVES, 1)!, W = faceFrame(face).width, chin = face[152]
+    expect(minJacobian(f)).toBeGreaterThan(0.2)
+    expect(Math.hypot(sampleField(f, chin.x, chin.y).x, sampleField(f, chin.x, chin.y).y) / W).toBeLessThan(0.006)
+    expect(sampleField(f, chin.x, chin.y + W * 0.14).y / W).toBeGreaterThan(0.015) // shows what was lower down
+  })
+  it('thickens and thins brows without moving them', () => {
+    for (const v of [-1, 1]) {
+      const c = faceControls(face, only({ brows: v })), d = (i: number) => c.find((q) => q.p === face[i])!.d.y
+      expect(Math.sign(d(105))).toBe(-v); expect(Math.sign(d(52))).toBe(v); expect(d(105) + d(52)).toBeCloseTo(0, 6)
+    }
+  })
+})
+
+describe('body', () => {
+  const W = faceFrame(face).width, chin = face[152].y, w = 200, h = Math.round((chin + W * 6) * w), cx = face[152].x
+  const mask = new Float32Array(w * h).map((_, i) => (Math.abs((i % w) / w - cx) < W * 1.1 && i / w > (chin - W) * w ? 1 : 0)), body = findBody(face, mask, w, h, () => true)
+  const make = (e: object, others: Pt[][] = []) => bodyField(face, body, { slim: 0, waist: 0, waistAt: 0.5, ...e }, others)
+  it('needs a body in the photo', () => { expect(findBody(face, mask, w, Math.round(chin * w) + 2, () => true)).toBeNull(); expect(make({})).toBeNull() })
+  it('narrows from both sides below the shoulders and leaves the head alone', () => {
+    const f = make({ slim: -1 })!, y = chin + W * 3
+    expect(sampleField(f, cx - W, y).x).toBeLessThan(-0.05 * W); expect(sampleField(f, cx + W, y).x).toBeGreaterThan(0.05 * W)
+    expect(Math.abs(sampleField(f, cx + W * 0.4, chin - W * 0.1).x)).toBe(0)
+    expect(sampleField(make({ slim: 1 })!, cx + W, y).x).toBeLessThan(0)
+  })
+  it('never folds or reads past the edge of the photo', () => {
+    for (const slim of [-1, 0, 1]) for (const waist of [-1, 1]) for (const waistAt of [0, 0.5, 1]) {
+      const f = make({ slim, waist, waistAt })!
+      expect(minJacobian(f)).toBeGreaterThan(0.2)
+      for (let i = 0; i < f.w * f.h; i++) { const x = (i % f.w) / (f.w - 1) + f.data[i * 2]; expect(x >= -1e-6 && x <= 1 + 1e-6).toBe(true) }
+    }
+  })
+  it("leaves a neighbour's face still", () => {
+    const next = face.map((p) => ({ x: p.x + W * 0.9, y: p.y + W * 1.5 })), F = faceFrame(next), q = sampleField(make({ slim: -1 }, [next])!, F.centre.x, F.centre.y)
+    expect(Math.abs(q.x)).toBeLessThan(1e-6)
+  })
+})
+
+describe('slim brush', () => {
+  it('shrinks towards the middle and never folds, however long you rub', () => {
+    const f = emptyField(200, 200, 0, 0, 1, 1)
+    for (let i = 0; i < 60; i++) slimDab(f, 0.5, 0.3 + (i % 20) * 0.02, 0.12, 1)
+    expect(sampleField(f, 0.55, 0.5).x).toBeGreaterThan(0.01); expect(sampleField(f, 0.45, 0.5).x).toBeLessThan(-0.01)
+    expect(minJacobian(f)).toBeGreaterThan(0)
+  })
 })

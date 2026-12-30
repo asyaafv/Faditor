@@ -9,6 +9,8 @@ import { analyse } from './ml'
 import { inside, ownerMap, type Owner } from './owner'
 import { FRAG, VERT } from './shaders'
 import { coverCrop, fitWithin, sourceRect, tileRects, type Rect } from './tiles'
+import { fillFrom, isLoop, type Stroke } from './remove'
+import { bodyField, findBody, type Body } from './body'
 import { DEFAULTS, DEFAULT_FACE, MAX_FACES, type FaceEdit, type Field, type Fix, type Params, type Pt } from './types'
 
 /** One complete, immutable edit. Undo and redo just switch between these. */
@@ -23,7 +25,7 @@ const isArray = (n: Tex) => n === 'uFace' || n === 'uMakeup'
 const SPARE = 15
 
 /** What the photo itself says about one face; edits are applied relative to this. */
-interface Look { box: Box; skin: number[]; hair: number[]; lip: number; iris: number; hairL: number; hairTop: number }
+interface Look { box: Box; skin: number[]; hair: number[]; lip: number; iris: number; hairL: number; hairTop: number; body: Body | null }
 const lumaOf = (c: readonly number[]) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
 const rgb = (hex: string) => { const n = parseInt(hex.slice(1), 16); return [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255] }
 
@@ -81,7 +83,7 @@ export class Engine {
   private doc: Doc = EMPTY_DOC
   private fields: (Field | null)[] = []
   private images = new Map<number, ImageBitmap>()
-  private done = { faces: [] as string[], brush: null as Field | null, blur: '', bg: null as number | null, fix: null as Fix | null, cut: null as Fix | null, hair: false }
+  private done = { faces: [] as string[], bodies: [] as string[], brush: null as Field | null, blur: '', bg: null as number | null, fix: null as Fix | null, cut: null as Fix | null, hair: false }
   private loadId = 0
 
   constructor(private canvas: HTMLCanvasElement) {
@@ -127,7 +129,7 @@ export class Engine {
   private roomForFaces(count: number) {
     const gl = this.gl, n = count ? (count < 3 ? 1024 : 512) : 1, layers = Math.max(1, count)
     this.maskSize = n
-    this.bindFor('uFace', true); gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RG32F, GRID, GRID, layers, 0, gl.RG, gl.FLOAT, null)
+    this.bindFor('uFace', true); gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RG32F, GRID, GRID, layers * 2, 0, gl.RG, gl.FLOAT, null)
     this.bindFor('uMakeup'); gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, n, n, layers * LAYERS, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
     gl.generateMipmap(gl.TEXTURE_2D_ARRAY)
     // Leave no array texture on the spare unit; it is also used for plain ones.
@@ -222,12 +224,13 @@ export class Engine {
       const rx = x / w - mx, ry = y / w - my, u = (rx * F.ux.x + ry * F.ux.y) / (F.width * 0.5), v = (rx * F.uy.x + ry * F.uy.y) / tall
       if (Math.abs(u) < 0.5 && v < 0) hairTop = Math.max(hairTop, Math.hypot(u, v))
     }
-    return { hairTop: Math.min(2.4, hairTop), box: { x0: 0, y0: 0, size: 1 }, skin, hair, lip: lumaOf(within(ring(LIPS_OUTER)) ?? skin), iris: iris.length ? iris.reduce((s, v) => s + lumaOf(v) / iris.length, 0) : 0.2, hairL: lumaOf(hair) }
+    const body = findBody(f, this.person, w, h, (x, y) => this.ownerAt(x, y, w, h) === id)
+    return { body, hairTop: Math.min(2.4, hairTop), box: { x0: 0, y0: 0, size: 1 }, skin, hair, lip: lumaOf(within(ring(LIPS_OUTER)) ?? skin), iris: iris.length ? iris.reduce((s, v) => s + lumaOf(v) / iris.length, 0) : 0.2, hairL: lumaOf(hair) }
   }
   private uploadFaces() {
     const gl = this.gl, n = this.faces.length
     this.roomForFaces(n)
-    this.done.faces = []
+    this.done.faces = []; this.done.bodies = []
     if (n) {
       const size = this.maskSize, px = new Uint8Array(size * size * 4)
       this.faces.forEach((f, i) => {
@@ -278,7 +281,7 @@ export class Engine {
   }
   private uploadAll() {
     this.setImage('uSrc', this.preview); this.setImage('before', this.before)
-    this.done = { faces: [], brush: null, blur: '', bg: null, fix: null, cut: null, hair: false }
+    this.done = { faces: [], bodies: [], brush: null, blur: '', bg: null, fix: null, cut: null, hair: false }
     this.uploadFaces(); this.uploadAnalysis()
     this.sync()
   }
@@ -327,11 +330,14 @@ export class Engine {
   private sync(live = false) {
     const { params: p, brush, fix } = this.doc, gl = this.gl
     this.faces.forEach((f, i) => {
-      const e = this.edit(i), key = JSON.stringify([e.shape, e.volume, e.move])
-      if (key === this.done.faces[i]) return
-      const field = faceField(f, e.shape, GRID, e.volume, this.faces.filter((_, k) => k !== i), this.looks[i]?.hairTop, e.move)
-      this.fields[i] = field; this.done.faces[i] = key
-      if (field) { this.bindFor('uFace', true); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, GRID, GRID, 1, gl.RG, gl.FLOAT, field.data); gl.bindTexture(gl.TEXTURE_2D_ARRAY, null) }
+      const e = this.edit(i), others = this.faces.filter((_, k) => k !== i), n = this.faces.length
+      const put = (layer: number, field: Field | null) => {
+        this.fields[layer] = field
+        if (field) { this.bindFor('uFace', true); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, GRID, GRID, 1, gl.RG, gl.FLOAT, field.data); gl.bindTexture(gl.TEXTURE_2D_ARRAY, null) }
+      }
+      const face = JSON.stringify([e.shape, e.volume, e.move, e.tuck]), body = JSON.stringify([e.slim, e.waist, e.waistAt])
+      if (face !== this.done.faces[i]) { put(i, faceField(f, e.shape, GRID, e.volume, others, this.looks[i]?.hairTop, e.move, e.tuck)); this.done.faces[i] = face }
+      if (body !== this.done.bodies[i]) { put(n + i, bodyField(f, this.looks[i]?.body ?? null, e, others, GRID)); this.done.bodies[i] = body }
     })
     if (fix !== this.done.fix) { if (fix) this.setBytes('uFix', fix.w, fix.h, fix.data); this.done.fix = fix }
     if (!live && fix !== this.done.cut) this.uploadCut(this.workPlanes())
@@ -371,6 +377,36 @@ export class Engine {
     if (!res) return null
     const X = x + res.x, Y = y + res.y
     return { x: X, y: Y, after: res.after, before: ctx2d(this.full, true).getImageData(X, Y, res.after.width, res.after.height) }
+  }
+
+  /** Paint out whatever the strokes cover, using what surrounds it. Returns null if that is not possible. */
+  erase(strokes: readonly Stroke[]): Heal | null {
+    const W = this.width, H = this.height, list = strokes.map((s) => ({ loop: isLoop(s), r: s.r * W * 1.05 + 1, pts: s.pts.map((p) => { const q = this.toSource(p); return { x: q.x * W, y: q.y * W } }) }))
+    let x0 = W, y0 = H, x1 = 0, y1 = 0
+    for (const s of list) for (const p of s.pts) { x0 = Math.min(x0, p.x - s.r); x1 = Math.max(x1, p.x + s.r); y0 = Math.min(y0, p.y - s.r); y1 = Math.max(y1, p.y + s.r) }
+    x0 = Math.max(0, Math.floor(x0) - 2); y0 = Math.max(0, Math.floor(y0) - 2); x1 = Math.min(W, Math.ceil(x1) + 2); y1 = Math.min(H, Math.ceil(y1) + 2)
+    if (x1 - x0 < 3 || y1 - y0 < 3) return null
+    const pad = Math.round(Math.max(x1 - x0, y1 - y0) * 0.9 + W * 0.02), X = Math.max(0, x0 - pad), Y = Math.max(0, y0 - pad), w = Math.min(W, x1 + pad) - X, h = Math.min(H, y1 + pad) - Y
+    const c = makeCanvas(w, h), g = ctx2d(c, true)
+    g.translate(-X, -Y); g.lineCap = g.lineJoin = 'round'
+    for (const s of list) {
+      g.beginPath(); s.pts.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)))
+      if (s.pts.length === 1) g.lineTo(s.pts[0].x + 0.01, s.pts[0].y)
+      g.lineWidth = s.r * 2; g.stroke(); if (s.loop) g.fill()
+    }
+    const paint = g.getImageData(0, 0, w, h).data, n = w * h, hole = new Uint8Array(n), use = new Uint8Array(n).fill(1)
+    c.width = 0
+    for (let i = 0; i < n; i++) hole[i] = paint[i * 4 + 3] > 8 ? 1 : 0
+    // Something removed from the backdrop must not be filled with pieces of a person.
+    const k = this.work.width / W, isPerson = (i: number) => this.person[Math.min(this.work.height - 1, Math.floor((Y + Math.floor(i / w)) * k)) * this.work.width + Math.min(this.work.width - 1, Math.floor((X + (i % w)) * k))] > 0.3
+    let ring = 0, people = 0
+    for (let i = 0; i < n; i++) if (!hole[i] && ((i % w && hole[i - 1]) || (i % w < w - 1 && hole[i + 1]) || (i >= w && hole[i - w]) || (i < n - w && hole[i + w]))) { ring++; if (isPerson(i)) people++ }
+    if (people < ring * 0.35) for (let i = 0; i < n; i++) if (isPerson(i)) use[i] = 0
+    const full = ctx2d(this.full, true), img = full.getImageData(X, Y, w, h)
+    if (!fillFrom(img, hole, use)) return null
+    const before = full.getImageData(x0, y0, x1 - x0, y1 - y0), after = new ImageData(before.width, before.height)
+    for (let y = 0; y < after.height; y++) { const o = ((y + y0 - Y) * w + x0 - X) * 4; after.data.set(img.data.subarray(o, o + after.width * 4), y * after.width * 4) }
+    return { x: x0, y: y0, before, after }
   }
 
   toSource(p: Pt): Pt { return outputToSource(this.fields, this.doc.brush, p) }
@@ -413,13 +449,14 @@ export class Engine {
     const e = ids.map((i) => (before ? DEFAULT_FACE : this.edit(i))), looks = ids.map((i) => this.looks[i])
     const v4 = (name: string, f: (i: number) => number[]) => gl.uniform4fv(this.u(name + '[0]'), ids.flatMap(f)), v3 = (name: string, f: (i: number) => number[]) => gl.uniform3fv(this.u(name + '[0]'), ids.flatMap(f))
     gl.uniform1i(this.u('uFaces'), n)
-    v4('uFaceBox', (i) => { const f = before ? null : this.fields[i]; return f ? [f.x0, f.y0, f.x1, f.y1] : [2, 2, 1, 1] })
+    gl.uniform4fv(this.u('uFaceBox[0]'), [...ids, ...ids.map((i) => i + MAX_FACES)].flatMap((i) => { const f = before ? null : this.fields[i]; return f ? [f.x0, f.y0, f.x1, f.y1] : [2, 2, 1, 1] }))
     v4('uBox', (i) => { const b = looks[i]?.box; return b ? [b.x0, b.y0, b.size, Math.max(0, Math.log2(this.maskSize / (b.size * outWidth)))] : [9, 9, 1, 0] })
     v4('uSkin', (i) => [e[i].smooth, e[i].texture, looks[i] ? e[i].foundation : 0, e[i].shade])
     v4('uAmtA', (i) => [e[i].lips, e[i].shadow, e[i].liner, e[i].lashes])
     v4('uAmtB', (i) => [e[i].blush, e[i].contour, e[i].highlight, e[i].brows])
     v4('uAmtC', (i) => [e[i].white, e[i].iris, e[i].under, e[i].define])
     v4('uAmtD', (i) => [e[i].wing, e[i].gloss, e[i].irisTint, 0])
+    v4('uAmtE', (i) => [e[i].teeth, e[i].tuck, 0, 0])
     v4('uHair', (i) => (looks[i] ? [e[i].hairTint, e[i].sleek, e[i].flyaway, e[i].shine] : [0, 0, 0, 0]))
     v4('uRef', (i) => { const l = looks[i]; return l ? [l.lip, l.iris, l.hairL, this.strandStep(i)] : [1, 1, 1, 0] })
     v3('uSkinMean', (i) => looks[i]?.skin ?? [1, 1, 1]); v3('uHairMean', (i) => looks[i]?.hair ?? [0, 0, 0])

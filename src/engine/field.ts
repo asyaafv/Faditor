@@ -66,6 +66,20 @@ function pushOnce(f: Field, x: number, y: number, dx: number, dy: number, r: num
   for (let iy = iy0; iy <= iy1; iy++) f.data.set(next.subarray((iy - iy0) * bw * 2, (iy - iy0 + 1) * bw * 2), (iy * f.w + ix0) * 2)
 }
 
+/** Shrink the picture towards (x,y) under the brush: strength 0..1 is how much one dab does. Mutates f. */
+export function slimDab(f: Field, x: number, y: number, radius: number, strength: number): void {
+  const box = gridBox(f, x, y, radius)
+  if (!box) return
+  const [ix0, iy0, ix1, iy1] = box, bw = ix1 - ix0 + 1, next = new Float32Array(bw * (iy1 - iy0 + 1) * 2), s: Pt = { x: 0, y: 0 }
+  for (let iy = iy0; iy <= iy1; iy++) for (let ix = ix0; ix <= ix1; ix++) {
+    const px = f.x0 + (ix / (f.w - 1)) * (f.x1 - f.x0), py = f.y0 + (iy / (f.h - 1)) * (f.y1 - f.y0)
+    const k = bump(Math.hypot(px - x, py - y) / radius) * 0.12 * strength, mx = (px - x) * k, my = (py - y) * k, o = ((iy - iy0) * bw + ix - ix0) * 2
+    sampleField(f, px + mx, py + my, s)
+    next[o] = s.x + mx; next[o + 1] = s.y + my
+  }
+  for (let iy = iy0; iy <= iy1; iy++) f.data.set(next.subarray((iy - iy0) * bw * 2, (iy - iy0 + 1) * bw * 2), (iy * f.w + ix0) * 2)
+}
+
 /** Fade earlier pushes back towards the original under the brush. Mutates f. */
 export function restoreDab(f: Field, x: number, y: number, radius: number, strength: number): void {
   const box = gridBox(f, x, y, radius)

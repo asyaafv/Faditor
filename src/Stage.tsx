@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as PE, type RefObject } from 'react'
+import { isLoop, type Stroke } from './engine/remove'
 import type { Pt } from './engine/types'
 
 /**
@@ -8,10 +9,10 @@ import type { Pt } from './engine/types'
  */
 export interface Brush { radius: number; min: number; start(p: Pt, r: number): void; move(p: Pt, from: Pt, r: number): void; end(): void; cancel(): void }
 export interface Tag { x: number; y: number; label: string; on: boolean; pick(): void }
-interface Props { canvas: RefObject<HTMLCanvasElement | null>; size: { w: number; h: number } | null; brush: Brush | null; label: string; tags: Tag[]; onTap(p: Pt): void }
+interface Props { canvas: RefObject<HTMLCanvasElement | null>; size: { w: number; h: number } | null; brush: Brush | null; label: string; tags: Tag[]; marks: readonly Stroke[]; onTap(p: Pt): void }
 
 /** The picture, with pinch or wheel zoom. One pointer paints when a brush is active, otherwise it pans. */
-export function Stage({ canvas, size, brush, label, tags, onTap }: Props) {
+export function Stage({ canvas, size, brush, label, tags, marks, onTap }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const [area, setArea] = useState({ w: 1, h: 1 })
   const [view, setView] = useState({ k: 1, x: 0, y: 0 })
@@ -87,6 +88,9 @@ export function Stage({ canvas, size, brush, label, tags, onTap }: Props) {
   return (
     <div ref={box} className={`stage${brush ? ' painting' : ''}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => setCursor(null)}>
       <canvas ref={canvas} role="img" aria-label={label} style={{ display: size ? 'block' : 'none', width: w, height: h, transform: `translate(${view.x}px,${view.y}px) scale(${view.k})` }} />
+      {size && !!marks.length && <svg className="marks" viewBox={`0 0 1 ${size.h / size.w}`} style={{ width: w, height: h, transform: `translate(${view.x}px,${view.y}px) scale(${view.k})` }}>
+        {marks.map((s, i) => <polyline key={i} points={(s.pts.length > 1 ? s.pts : [s.pts[0], { x: s.pts[0].x + 1e-5, y: s.pts[0].y }]).map((p) => `${p.x},${p.y}`).join(' ')} strokeWidth={s.r * 2} fill={isLoop(s) ? 'currentColor' : 'none'} />)}
+      </svg>}
       {size && tags.map((t) => <button key={t.label} className="tag" aria-label={`Edit person ${t.label}`} aria-pressed={t.on} onClick={t.pick} style={{ transform: `translate(${area.w / 2 + view.x + (t.x - 0.5) * w * view.k - 15}px,${area.h / 2 + view.y + (t.y * w - h / 2) * view.k - 34}px)` }}>{t.label}</button>)}
       {brush && cursor && size && <div className="ring" style={{ width: r * 2, height: r * 2, transform: `translate(${cursor.x + area.w / 2 - r}px,${cursor.y + area.h / 2 - r}px)` }} />}
       {view.k > 1 && <button className="fit" onClick={() => setView({ k: 1, x: 0, y: 0 })}>{Math.round(view.k * 100)}% · Fit</button>}

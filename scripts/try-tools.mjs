@@ -26,22 +26,27 @@ async function tools() {
   const original = await hash()
 
   // Reshape
-  for (const [l, k] of [['Face width', 'width'], ['Jaw', 'jaw'], ['Chin', 'chin'], ['Nose', 'nose'], ['Eyes', 'eyes'], ['Lips', 'lips']]) for (const v of [-100, 100]) {
+  for (const [l, k] of [['Face width', 'width'], ['Jaw', 'jaw'], ['Chin', 'chin'], ['Nose', 'nose'], ['Eyes', 'eyes'], ['Lips', 'lips'], ['Lip length', 'lip-length'], ['Smile', 'smile'], ['Eyebrows', 'brows']]) for (const v of [-100, 100]) {
     await ui.slide(l, v); await shot(`1-${k}${v < 0 ? '-min' : '-max'}`); check(`${l} ${v} changes the picture`, (await hash()) !== original); await reset()
   }
   await ui.slide('Face width', -45); await ui.slide('Jaw', -40); await ui.slide('Nose', -35); await ui.slide('Eyes', 35); await ui.slide('Lips', 30); await shot('1-natural')
-  await reset()
+  await reset(); await ui.slide('Smile', 50); await shot('1-smile-half'); await ui.tab('Makeup'); await ui.slide('Lipstick', 80); await shot('1-smile-lipstick'); await ui.tab('Reshape'); await reset()
   check('Reset restores the original exactly', (await hash()) === original)
 
+  await ui.slide('Slim double chin', 100); await shot('1-double-chin'); check('Slim double chin changes the picture', (await hash()) !== original); await reset()
+  await ui.choose('Body')
+  for (const [l, v] of [['Body width', -100], ['Body width', 100], ['Waist', -100]]) { await ui.slide(l, v); await shot(`1-${l.toLowerCase().replace(' ', '-')}${v}`); check(`${l} ${v} changes the picture`, (await hash()) !== original); await reset() }
+  await ui.tab('Push'); await ui.choose('Slim'); await ui.drag([0.3, 0.75], [0.35, 0.95]); await shot('2-slim-brush'); check('Slim brush changes the picture', (await hash()) !== original); await reset(); await ui.choose('Push'); await ui.tab('Reshape')
+
   // Move features
-  await ui.choose('Move')
+  await ui.choose('Move features')
   for (const [f, n] of [['Eyes', 'eyes'], ['Brows', 'brows'], ['Nose', 'nose'], ['Lips', 'lips']]) {
     await ui.choose(f)
     for (const [l, v, d] of [['Up and down', 100, 'up'], ['Up and down', -100, 'down'], ['Left and right', -100, 'left'], ['Left and right', 100, 'right']]) { await ui.slide(l, v); await shot(`1-move-${n}-${d}`); check(`Move ${n} ${d}`, (await hash()) !== original); await reset() }
   }
   await ui.choose('Eyes'); await ui.choose('Left one'); await ui.slide('Up and down', 100); await shot('1-move-left-eye'); const one = await hash()
   await ui.choose('Right one'); check('The other eye has its own setting', await page.$eval('input[aria-label="Up and down"]', (i) => i.value === '0')); await ui.slide('Up and down', 100); check('Each eye moves by itself', (await hash()) !== one)
-  await ui.press('Put features back'); check('Put features back restores the original', (await hash()) === original); await reset(); await ui.choose('Both'); await ui.choose('Size and shape')
+  await ui.press('Put features back'); check('Put features back restores the original', (await hash()) === original); await reset(); await ui.choose('Both'); await ui.choose('Face shape')
 
   // Push
   await ui.tab('Push'); await ui.slide('Brush size', 45); await ui.slide('Strength', 60)
@@ -68,6 +73,10 @@ async function tools() {
   await ui.press('Colour'); await shot('5-colour'); await ui.press('Colour #ffffff'); await shot('5-white')
   await (await page.$('[data-testid=background]')).uploadFile(resolve('test-assets/background.jpg')); await page.waitForFunction(() => document.querySelector('.choice button:last-child').ariaPressed === 'true'); await shot('5-picture')
   await reset()
+
+  // Remove an item
+  await ui.tab('Remove'); await ui.slide('Brush size', 25); await ui.drag([0.08, 0.2], [0.08, 0.35]); await ui.press('Remove it'); await ui.idle(); await shot('5-removed')
+  check('Remove changes the picture', (await hash()) !== original); await ui.press('Undo'); check('Undo brings a removed item back exactly', (await hash()) === original)
 
   // Light
   await ui.tab('Light')
@@ -127,9 +136,18 @@ async function people() {
   const far = (await area()).reduce((n, v, i) => n + (Math.abs(v - base[i]) > 3 ? 1 : 0), 0)
   check('Zoomed-in strokes change a smaller area', cells > 0 && cells < far * 0.5, `${cells} vs ${far}`); await reset()
 
+  // Undo follows the chosen person
+  const can = (n) => page.$eval(`button[aria-label=${n}]`, (b) => !b.disabled)
+  await ui.photo('test-assets/two-people.jpg') // starts with an empty history
+  await ui.tab('Reshape'); await ui.choose('Face shape'); await ui.press('Person 1'); await ui.slide('Smile', 70); const first = await hash()
+  await ui.press('Person 2'); check('Nothing to undo for someone unchanged', !(await can('Undo')))
+  await ui.slide('Smile', 70); await ui.press('Undo'); check('Undo takes back only this person', (await hash()) === first && !(await can('Undo')))
+  await ui.tab('Light'); await ui.slide('Brightness', 40); check('Shared changes can be undone from anyone', await can('Undo')); await ui.press('Undo'); check('and only those', (await hash()) === first && !(await can('Undo')))
+  await ui.tab('Reshape'); await ui.press('Person 1'); check('The other person still has their undo', await can('Undo')); await ui.press('Undo'); await reset().catch(() => {})
+
   // Fixing the cutout by hand
   await ui.tab('Background'); await ui.press('Colour'); const auto = await hash(); await shot('e-cutout')
-  await ui.press('Remove'); await ui.drag([0.2, 0.9], [0.4, 0.9]); await ui.press('Off'); const less = await hash(); await shot('e-removed'); check('Remove brush changes the cutout', less !== auto)
+  await ui.choose('Remove'); await ui.drag([0.2, 0.9], [0.4, 0.9]); await ui.press('Off'); const less = await hash(); await shot('e-removed'); check('Remove brush changes the cutout', less !== auto)
   await ui.press('Undo'); check('Undo restores the automatic cutout', (await hash()) === auto)
   await ui.press('Keep'); await ui.drag([0.5, 0.1], [0.55, 0.1]); await ui.press('Off'); check('Keep brush changes the cutout', (await hash()) !== auto); await shot('e-kept'); await reset()
   check('No errors with two people', !log.errors.length, log.errors.join(' | '))
@@ -202,6 +220,16 @@ async function phone() {
   await m.ui.press('Save or share'); await new Promise((r) => setTimeout(r, 200))
   const shared = await m.page.evaluate(() => window.shared); check('Phone save opens the share sheet', shared?.[1] === 'image/jpeg' && shared[2], JSON.stringify(shared))
   check('Phone save fits the screen', await m.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  // Saved photos land in the gallery and survive a reload
+  await m.page.evaluate(() => navigator.serviceWorker.ready.then(() => 0))
+  await m.page.goto(url, { waitUntil: 'load' }); await m.ui.press('Your gallery')
+  await m.page.waitForSelector('.shots img', { timeout: 10000 }); await new Promise((r) => setTimeout(r, 300)); await m.page.screenshot({ path: `${out}/9-phone-gallery.png` })
+  await m.page.click('.shots button'); await m.page.waitForSelector('.full img'); await new Promise((r) => setTimeout(r, 300)); await m.page.screenshot({ path: `${out}/9-phone-gallery-one.png` })
+  check('Gallery keeps the full-size photo', await m.page.$eval('.full img', (i) => i.naturalWidth) === 2240)
+  await m.ui.press('Edit again'); await m.page.waitForSelector('aside'); await m.ui.idle(); check('A gallery photo can be edited again', (await m.page.$$('.people img')).length === 2)
+  await m.ui.press('Your gallery'); await m.page.waitForSelector('.shots button'); await m.page.click('.shots button'); await m.page.waitForSelector('.acts'); await m.ui.press('Delete'); await m.ui.press('Delete for good'); await new Promise((r) => setTimeout(r, 400))
+  check('Gallery photos can be deleted', !(await m.page.$('.shots')) && !!(await m.page.$('dialog.gallery')))
+  check('No errors on the phone', !m.log.errors.length, m.log.errors.join(' | '))
   await m.browser.close()
 }
 

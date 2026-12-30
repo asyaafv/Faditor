@@ -1,11 +1,11 @@
 export interface Pt { x: number; y: number }
 
-export const FACE_KEYS = ['faceWidth', 'jaw', 'chin', 'nose', 'eyes', 'lips'] as const
+export const FACE_KEYS = ['faceWidth', 'jaw', 'chin', 'nose', 'eyes', 'lips', 'lipLength', 'smile', 'brows'] as const
 export type FaceKey = (typeof FACE_KEYS)[number]
 /** Slider values, -1..1, 0 = unchanged. */
 export type FaceParams = Record<FaceKey, number>
 
-export const NEUTRAL_SHAPE: FaceParams = { faceWidth: 0, jaw: 0, chin: 0, nose: 0, eyes: 0, lips: 0 }
+export const NEUTRAL_SHAPE: FaceParams = { faceWidth: 0, jaw: 0, chin: 0, nose: 0, eyes: 0, lips: 0, lipLength: 0, smile: 0, brows: 0 }
 
 export const MOVE_KEYS = ['eyeR', 'eyeL', 'browR', 'browL', 'nose', 'mouth'] as const
 export type MoveKey = (typeof MOVE_KEYS)[number]
@@ -18,12 +18,15 @@ export const NO_MOVES: Moves = { eyeR: HOME, eyeL: HOME, browR: HOME, browL: HOM
 export interface FaceEdit {
   shape: FaceParams
   move: Moves
+  tuck: number // slims a double chin
+  slim: number; waist: number; waistAt: number // body width and waist -1..1 (-1 = slimmer), and how low the waist sits
   smooth: number
   texture: number // how much fine skin detail stays
   // Eyes
   white: number; iris: number; define: number; under: number; irisTint: number; irisColor: string
   // Makeup
   foundation: number; shade: number // shade -1..1, relative to the person's own skin
+  teeth: number
   lips: number; gloss: number; lipColor: string
   blush: number; blushColor: string; contour: number; highlight: number
   shadow: number; shadowColor: string; liner: number; wing: number; linerColor: string; lashes: number
@@ -32,9 +35,10 @@ export interface FaceEdit {
   hairTint: number; hairColor: string; sleek: number; flyaway: number; shine: number; volume: number // volume -1..1
 }
 export const DEFAULT_FACE: FaceEdit = {
-  shape: NEUTRAL_SHAPE, move: NO_MOVES, smooth: 0, texture: 0.5,
+  shape: NEUTRAL_SHAPE, move: NO_MOVES, tuck: 0, slim: 0, waist: 0, waistAt: 0.5, smooth: 0, texture: 0.5,
   white: 0, iris: 0, define: 0, under: 0, irisTint: 0, irisColor: '#5b8fb5',
   foundation: 0, shade: 0,
+  teeth: 0,
   lips: 0, gloss: 0, lipColor: '#b8455a',
   blush: 0, blushColor: '#e8828f', contour: 0, highlight: 0,
   shadow: 0, shadowColor: '#a9705f', liner: 0, wing: 0, linerColor: '#1d1416', lashes: 0,

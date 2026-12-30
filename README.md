@@ -1,6 +1,6 @@
 # Petal photo editor
 
-Edit your own photos in the browser: reshape, push, smooth, heal, makeup, eyes, hair, background and light.
+Edit your own photos in the browser: reshape, push, smooth, heal, remove, makeup, eyes, hair, background and light.
 With several people in a photo, tap a face to edit just that person (up to six).
 Photos never leave the device. There is no server, account or analytics.
 
@@ -34,8 +34,17 @@ published by `.github/workflows/pages.yml`. Updates appear after closing the app
 - **Order:** heal, hair, skin, makeup and eyes, light, then background. Everything is read through the warp, in one WebGL2 shader (`src/engine/shaders.ts`).
 - **Reshape** (`face.ts`): sliders move MediaPipe face landmarks; a radial-basis fit turns those moves into a
   smooth 144×144 warp grid that is zero away from the face. Tests check it cannot fold at any slider mix.
-- **Move** (Reshape tab): eyes, brows, nose and lips can be shifted up, down, left or right through the same warp.
+- **Smile** (Reshape tab): bends the lips, lifting the corners, cheeks and lower lids together. It does not open the mouth.
+- **Lip length and brow thickness** (Reshape tab): sliders beside the other face shapes. **Whiten teeth** is under Makeup, Lips.
+- **Move features** (Reshape tab): eyes, brows, nose and lips can be shifted up, down, left or right through the same warp.
   Extreme mixes that would fold the picture are eased off automatically.
+- **Body** (`body.ts`): each person is narrowed around their own middle from the shoulders down. The Slim brush in Push
+  does the same for one spot, such as an arm.
+- **Slim double chin:** draws the area under the jaw up and evens out its shading.
+- **Remove** (`remove.ts`): covers a marked item with whole pieces of what is nearby, matched by colour and detail.
+- **Undo** (`history.ts`): each person has their own trail. Undo reaches the chosen person's changes and shared ones
+  (background, light, Push, Remove, heal), never someone else's.
+- **Gallery** (`store.ts`): every saved photo is also kept in the browser's IndexedDB on the device, never sent anywhere.
 - **People** (`owner.ts`): hair and skin are assigned to the face they belong to by growing outwards from each
   face and stopping at colour edges. Reshaping one person pins the faces around them.
 - **Cutout** (`matte.ts`): MODNet separates people from the background at 512 px, then the edge is snapped to
@@ -63,6 +72,9 @@ security policy stops the page contacting any other site. Re-check both when upg
 - Strong side views may not be detected.
 - Hair tools change colour, shine, frizz and volume. They cannot give a new cut or turn straight hair curly.
 - Light hair colours on dark hair can miss thin ends and leave a faint glow at the outline.
+- Slimming next to straight lines, such as door frames or tiles, can leave small breaks in them.
+- Remove copies what is nearby. Large items, or people in front of busy backgrounds, leave visible joins.
+- The gallery is lost if the browser's data is cleared or the app is removed.
 - Makeup follows the face, not what is in front of it: it can show over glasses or a hand.
 - Tidy flyaways blurs a thin strip of patterned background around the hair.
 - On small faces, eye and lash detail is limited by the photo.
