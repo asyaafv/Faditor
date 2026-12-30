@@ -36,6 +36,7 @@ published by `.github/workflows/pages.yml`. Updates appear after closing the app
   smooth 144×144 warp grid that is zero away from the face. Tests check it cannot fold at any slider mix.
 - **Smile** (Reshape tab): bends the lips, lifting the corners, cheeks and lower lids together. It does not open the mouth.
 - **Lip length and brow thickness** (Reshape tab): sliders beside the other face shapes. **Whiten teeth** is under Makeup, Lips.
+- **Foundation colour** (Makeup, Base): your own skin tone, a ready shade or any colour; Shade then fine-tunes it.
 - **Move features** (Reshape tab): eyes, brows, nose and lips can be shifted up, down, left or right through the same warp.
   Extreme mixes that would fold the picture are eased off automatically.
 - **Body** (`body.ts`): each person is narrowed around their own middle from the shoulders down. The Slim brush in Push

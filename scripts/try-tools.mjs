@@ -97,6 +97,9 @@ async function looks() {
   }
   await ui.choose('Eyes'); await ui.slide('Eyeliner', 80); const flat = await hash(); await ui.slide('Wing', 90); check('Wing adds to the eyeliner', (await hash()) !== flat); await shot('b-wing'); await reset()
   await ui.choose('Lips'); await ui.press('Lipstick: Red'); check('Picking a colour turns it on', (await hash()) !== original); await reset()
+  await ui.choose('Base'); await ui.press('Foundation: Match my skin'); const own = await hash(); await shot('b-foundation-mine')
+  for (const n of ['Ivory', 'Honey', 'Chestnut']) { await ui.press(`Foundation: ${n}`); check(`Foundation in ${n} differs from my own skin`, (await hash()) !== own); await shot(`b-foundation-${n.toLowerCase()}`) }
+  await ui.press('Foundation: Match my skin'); check('Match my skin brings my own shade back', (await hash()) === own); await reset()
   await ui.tab('Hair')
   for (const [l, n] of [['Colour', 'colour'], ['Shine', 'shine'], ['Smooth frizz', 'sleek'], ['Tidy flyaways', 'fly'], ['Volume', 'volume']]) await each(l, 90, `c-hair-${n}`)
   check('Reset after every look restores the original exactly', (await hash()) === original)

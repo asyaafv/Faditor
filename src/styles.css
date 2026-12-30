@@ -74,6 +74,7 @@ input[type='range']::-moz-range-thumb { width: 18px; height: 18px; border-radius
 .check input { width: 20px; height: 20px; accent-color: var(--deep); }
 .swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .swatches button { width: 40px; height: 40px; border-radius: 50%; border: 1px solid #48325a33; }
+.swatches .own { width: auto; padding: 0 14px; border-radius: 20px; font-weight: 700; color: #2b2333; text-shadow: 0 0 4px #fff, 0 0 4px #fff; }
 .swatches button[aria-pressed='true'] { outline: 3px solid var(--deep); outline-offset: 2px; }
 .custom { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; }
 .custom input { width: 40px; height: 40px; padding: 0; border: 0; background: none; cursor: pointer; }

@@ -5,7 +5,7 @@ import type { Stroke } from './engine/remove'
 import { emptyFix, fixDab } from './engine/matte'
 import { exportName } from './engine/tiles'
 import { faceFrame } from './engine/face'
-import { DEFAULT_FACE, FACE_KEYS, NO_MOVES, editFaces, type BgMode, type FaceEdit, type Field, type Fix, type MoveKey, type Params, type Pt } from './engine/types'
+import { DEFAULT_FACE, MATCH_SKIN, FACE_KEYS, NO_MOVES, editFaces, type BgMode, type FaceEdit, type Field, type Fix, type MoveKey, type Params, type Pt } from './engine/types'
 import { DOC_PARTS } from './engine/parts'
 import { useHistory } from './history'
 import { Gallery } from './Gallery'
@@ -32,6 +32,7 @@ type Area = 'lips' | 'eyes' | 'cheeks' | 'brows' | 'base'
 const AREAS: [Area, string][] = [['lips', 'Lips'], ['eyes', 'Eyes'], ['cheeks', 'Cheeks'], ['brows', 'Brows'], ['base', 'Base']]
 const PALETTE: Record<Col, [string, string][]> = {
   lipColor: [['#c98579', 'Nude'], ['#c9697a', 'Rose'], ['#b8455a', 'Berry pink'], ['#c2283a', 'Red'], ['#8c2f45', 'Wine'], ['#d8695a', 'Coral'], ['#7a4238', 'Brown']],
+  baseColor: [[MATCH_SKIN, 'Match my skin'], ['#f3d9c9', 'Porcelain'], ['#ecc8b0', 'Ivory'], ['#dfb394', 'Beige'], ['#d3a27c', 'Sand'], ['#c18b62', 'Honey'], ['#a9714b', 'Tan'], ['#8a5638', 'Caramel'], ['#683d28', 'Chestnut'], ['#472a1e', 'Espresso']],
   blushColor: [['#e8828f', 'Pink'], ['#e88f74', 'Peach'], ['#c8606f', 'Rose'], ['#b5585a', 'Brick'], ['#b073a0', 'Mauve']],
   shadowColor: [['#a9705f', 'Rose brown'], ['#8a5a44', 'Bronze'], ['#c79a7a', 'Champagne'], ['#7b5a86', 'Plum'], ['#5e6b88', 'Slate blue'], ['#5b6b52', 'Olive'], ['#4b4046', 'Smoky']],
   linerColor: [['#1d1416', 'Black'], ['#4b2f22', 'Brown'], ['#25305a', 'Navy'], ['#4a2448', 'Plum']],
@@ -65,10 +66,10 @@ const Choice = <T extends string>({ value, options, onChange, label }: { value: 
 )
 
 /** Colour choices plus how much of it. Picking a colour while it is off turns it on. */
-const Swatches = ({ label, value, options, on, disabled, onChange, onSettle }: { label: string; value: string; on: boolean; options: [string, string][]; disabled?: boolean; onChange(v: string, dragging: boolean): void; onSettle(): void }) => (
+const Swatches = ({ label, value, options, on, own, disabled, onChange, onSettle }: { label: string; value: string; on: boolean; own?: string; options: [string, string][]; disabled?: boolean; onChange(v: string, dragging: boolean): void; onSettle(): void }) => (
   <div className="swatches" role="group" aria-label={label}>
-    {options.map(([c, n]) => <button key={c} title={n} aria-label={`${label}: ${n}`} aria-pressed={on && value === c} disabled={disabled} style={{ background: c }} onClick={() => onChange(c, false)} />)}
-    <label className="custom" title="Your own colour"><input type="color" aria-label={`${label}: your own colour`} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value, true)} onBlur={onSettle} /></label>
+    {options.map(([c, n]) => <button key={c} title={n} className={c === MATCH_SKIN ? 'own' : undefined} aria-label={`${label}: ${n}`} aria-pressed={on && value === c} disabled={disabled} style={{ background: c === MATCH_SKIN ? own : c }} onClick={() => onChange(c, false)}>{c === MATCH_SKIN && 'Mine'}</button>)}
+    <label className="custom" title="Your own colour"><input type="color" aria-label={`${label}: your own colour`} value={value === MATCH_SKIN ? own : value} disabled={disabled} onChange={(e) => onChange(e.target.value, true)} onBlur={onSettle} /></label>
   </div>
 )
 
@@ -282,7 +283,7 @@ export function App() {
     <Slider key={key} label={label} value={pct(mine[key])} min={o.min ?? 0} ends={o.ends} neutral={o.neutral ?? 0} disabled={noFace || o.off} onChange={(v) => setFace(() => ({ [key]: v / 100 }), key)} onSettle={settle} />
   )
   const colour = (label: string, key: Col, amount: Num) => (
-    <Swatches label={label} value={mine[key]} on={mine[amount] > 0} options={PALETTE[key]} disabled={noFace} onSettle={settle}
+    <Swatches label={label} value={mine[key]} on={mine[amount] > 0} own={key === 'baseColor' && !noFace ? engine.current?.skinTone(who === 'all' ? 0 : who) : undefined} options={PALETTE[key]} disabled={noFace} onSettle={settle}
       onChange={(c, dragging) => setFace((f) => ({ [key]: c, ...(f[amount] > 0 ? {} : { [amount]: 0.6 }) }), dragging ? key : null)} />
   )
   const picker = faces.length > 1 && PERSONAL.includes(tab) && !(tab === 'skin' && skinMode === 'heal') && (
@@ -352,7 +353,7 @@ export function App() {
       </>}
       {area === 'cheeks' && <>{colour('Blush', 'blushColor', 'blush')}<div className="grid">{fs('Blush', 'blush')}{fs('Contour', 'contour')}{fs('Highlighter', 'highlight')}</div></>}
       {area === 'brows' && <>{colour('Brows', 'browColor', 'brows')}<div className="grid">{fs('Brows', 'brows')}</div></>}
-      {area === 'base' && <><p className="hint">Foundation evens tone and shine, matched to your own skin.</p><div className="grid">{fs('Foundation', 'foundation')}{fs('Shade', 'shade', { min: -100, ends: ['Deeper', 'Lighter'], off: !mine.foundation })}</div></>}
+      {area === 'base' && <>{colour('Foundation', 'baseColor', 'foundation')}<p className="hint">Mine matches your own skin. Shades close to it look most natural.</p><div className="grid">{fs('Foundation', 'foundation')}{fs('Shade', 'shade', { min: -100, ends: ['Deeper', 'Lighter'], off: !mine.foundation })}</div></>}
     </>,
     hair: <>
       {noFace && missing('No face found, so the hair tools are off.')}

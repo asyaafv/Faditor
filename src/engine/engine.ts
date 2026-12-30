@@ -11,7 +11,7 @@ import { FRAG, VERT } from './shaders'
 import { coverCrop, fitWithin, sourceRect, tileRects, type Rect } from './tiles'
 import { fillFrom, isLoop, type Stroke } from './remove'
 import { bodyField, findBody, type Body } from './body'
-import { DEFAULTS, DEFAULT_FACE, MAX_FACES, type FaceEdit, type Field, type Fix, type Params, type Pt } from './types'
+import { DEFAULTS, DEFAULT_FACE, MATCH_SKIN, MAX_FACES, type FaceEdit, type Field, type Fix, type Params, type Pt } from './types'
 
 /** One complete, immutable edit. Undo and redo just switch between these. */
 export interface Doc { params: Params; brush: Field | null; heals: readonly Heal[]; stillBg: boolean; fix: Fix | null }
@@ -461,8 +461,11 @@ export class Engine {
     v4('uRef', (i) => { const l = looks[i]; return l ? [l.lip, l.iris, l.hairL, this.strandStep(i)] : [1, 1, 1, 0] })
     v3('uSkinMean', (i) => looks[i]?.skin ?? [1, 1, 1]); v3('uHairMean', (i) => looks[i]?.hair ?? [0, 0, 0])
     v3('uLipC', (i) => rgb(e[i].lipColor)); v3('uShadowC', (i) => rgb(e[i].shadowColor)); v3('uLinerC', (i) => rgb(e[i].linerColor)); v3('uBlushC', (i) => rgb(e[i].blushColor))
+    v3('uBaseC', (i) => (e[i].baseColor === MATCH_SKIN ? looks[i]?.skin ?? [1, 1, 1] : rgb(e[i].baseColor)))
     v3('uBrowC', (i) => rgb(e[i].browColor)); v3('uIrisC', (i) => rgb(e[i].irisColor)); v3('uHairC', (i) => rgb(e[i].hairColor))
   }
+  /** This person's average skin tone in the photo, as a hex colour. */
+  skinTone(i: number) { return '#' + (this.looks[i]?.skin ?? [0.85, 0.68, 0.58]).map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, '0')).join('') }
   /** Distance between samples when combing hair along its strands, in image units. */
   private strandStep(i: number) { return faceFrame(this.faces[i]).width * 0.009 }
   private tile(t: Rect, s: Rect, flip: number) {

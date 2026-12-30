@@ -25,7 +25,8 @@ export interface FaceEdit {
   // Eyes
   white: number; iris: number; define: number; under: number; irisTint: number; irisColor: string
   // Makeup
-  foundation: number; shade: number // shade -1..1, relative to the person's own skin
+  foundation: number; baseColor: string // MATCH_SKIN or a colour
+  shade: number // shade -1..1, relative to that colour
   teeth: number
   lips: number; gloss: number; lipColor: string
   blush: number; blushColor: string; contour: number; highlight: number
@@ -34,10 +35,12 @@ export interface FaceEdit {
   // Hair
   hairTint: number; hairColor: string; sleek: number; flyaway: number; shine: number; volume: number // volume -1..1
 }
+/** Foundation in the person's own skin tone. */
+export const MATCH_SKIN = 'match'
 export const DEFAULT_FACE: FaceEdit = {
   shape: NEUTRAL_SHAPE, move: NO_MOVES, tuck: 0, slim: 0, waist: 0, waistAt: 0.5, smooth: 0, texture: 0.5,
   white: 0, iris: 0, define: 0, under: 0, irisTint: 0, irisColor: '#5b8fb5',
-  foundation: 0, shade: 0,
+  foundation: 0, baseColor: MATCH_SKIN, shade: 0,
   teeth: 0,
   lips: 0, gloss: 0, lipColor: '#b8455a',
   blush: 0, blushColor: '#e8828f', contour: 0, highlight: 0,

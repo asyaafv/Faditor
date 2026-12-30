@@ -31,7 +31,7 @@ uniform vec4 uAmtD[N];   // wing, gloss, iris tint, -
 uniform vec4 uAmtE[N];   // teeth, double chin, -, -
 uniform vec4 uHair[N];   // tint, sleek, flyaway, shine
 uniform vec4 uRef[N];    // typical brightness of lips, iris, hair; strand sample spacing
-uniform vec3 uSkinMean[N], uHairMean[N], uLipC[N], uShadowC[N], uLinerC[N], uBlushC[N], uBrowC[N], uIrisC[N], uHairC[N];
+uniform vec3 uSkinMean[N], uHairMean[N], uLipC[N], uShadowC[N], uLinerC[N], uBlushC[N], uBaseC[N], uBrowC[N], uIrisC[N], uHairC[N];
 float own[N];
 
 float luma(vec3 c){ return dot(c, vec3(.299,.587,.114)); }
@@ -109,8 +109,8 @@ vec3 hairFx(vec3 c, vec2 uv, vec4 m){
 }
 vec3 skinFx(vec3 c, vec2 uv, vec2 p, vec4 m){
   float skin = m.g, cover = skin;
-  vec4 a = vec4(0.); vec3 mean = vec3(0.);
-  for (int i = 0; i < N; i++) { a += own[i] * uSkin[i]; mean += own[i] * uSkinMean[i]; }
+  vec4 a = vec4(0.); vec3 mean = vec3(0.), want = vec3(0.);
+  for (int i = 0; i < N; i++) { a += own[i] * uSkin[i]; mean += own[i] * uSkinMean[i]; want += own[i] * uBaseC[i]; }
   if (a.x <= 0. && a.z <= 0.) return c;
   vec3 base = texture(uCoefA, uv).rgb * c + texture(uCoefB, uv).rgb;
   if (a.x > 0. && skin > 0.) {
@@ -126,10 +126,10 @@ vec3 skinFx(vec3 c, vec2 uv, vec2 p, vec4 m){
       float t = luma(uSkinMean[i]);
       cover = max(cover, textureLod(uMakeup, vec3(b, float(i * ${LAYERS} + 3)), uBox[i].w).g * own[i] * (1. - smoothstep(.2, .7, m.b)) * smoothstep(.35, .7, luma(base) / t));
     }
-    // Even out colour and shine towards this person's own average skin tone.
+    // Even out colour and shine around this person's average skin tone, in the chosen foundation colour.
     float l = luma(c), b = luma(base), t = luma(mean);
     float even = l + (t - b) * .22 - max(0., b - t * 1.15) * .5;
-    vec3 f = mean / max(t, .03) * max(even, 0.) * exp2(a.w * .55);
+    vec3 f = want / max(t, .03) * max(even, 0.) * exp2(a.w * .55);
     c = mix(c, clamp(f, 0., 1.), a.z * cover * .8);
   }
   return c;
