@@ -85,6 +85,8 @@ export function App() {
   const [busy, setBusy] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [ready, setReady] = useState<File | null>(null)
+  const [offline, setOffline] = useState(false)
   const [before, setBefore] = useState(false)
   const [drag, setDrag] = useState(false)
   const frame = useRef(0), pending = useRef<Doc | null>(null), live = useRef(false), imgId = useRef(0)
@@ -105,10 +107,12 @@ export function App() {
     if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).petal = engine.current
   }, [])
 
+  useEffect(() => { if (import.meta.env.PROD) void navigator.serviceWorker?.ready.then(() => setOffline(true)) }, [])
+
   const open = useCallback(async (f: File | undefined | null) => {
     if (!f || !engine.current) return
     if (!/^image\/(jpeg|png)$/.test(f.type)) return setNote('Please choose a JPG or PNG photo.')
-    setNote(null); setBusy('Opening photo…')
+    setNote(null); setReady(null); setBusy('Opening photo…')
     try {
       await engine.current.load(f)
     } catch (e) {
@@ -126,6 +130,8 @@ export function App() {
       const n = engine.current.faces.length
       if (n > 1) { setThumbs(engine.current.faces.map((_, i) => engine.current!.thumbnail(i))); const tip = `Found ${n} people. Tap a face to choose who to edit.`; setNote(tip); setTimeout(() => setNote((v) => (v === tip ? null : v)), 6000) }
     } catch (e) { console.error(e); setFound('failed'); setNote('The face and background tools could not start. Push, heal and light still work.') }
+    const { original: o, width, height } = engine.current
+    if (width < o.w) setNote(`This device cannot edit ${o.w} × ${o.h}, so the photo was made smaller: ${width} × ${height}.`)
     setBusy(null)
   }, [run])
 
@@ -143,15 +149,25 @@ export function App() {
     return () => { removeEventListener('keydown', down); removeEventListener('paste', paste); removeEventListener('beforeunload', leave) }
   }, [undo, redo, open, h])
 
+  const download = (f: File) => {
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(f); a.download = f.name; a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000)
+    setReady(null); setNote(`Saved ${photo!.w} × ${photo!.h}.`)
+  }
+  const share = async (f: File) => {
+    try { await navigator.share({ files: [f] }); setReady(null) }
+    catch (e) { if ((e as Error).name !== 'AbortError') setNote('Sharing did not work. Use Download instead.') } // closing the share sheet is fine
+  }
   const save = async (type: 'image/jpeg' | 'image/png') => {
-    setSaving(false); setBusy('Saving at full size…'); setNote(null)
+    setSaving(false); setBusy('Saving at full size…'); setNote(null); setReady(null)
     try {
       flush()
       const blob = await engine.current!.export(type, (f) => setBusy(`Saving at full size… ${Math.round(f * 100)}%`))
-      const a = document.createElement('a')
-      a.href = URL.createObjectURL(blob); a.download = exportName(photo!.name, type); a.click()
-      setTimeout(() => URL.revokeObjectURL(a.href), 60000)
-      setNote(`Saved ${photo!.w} × ${photo!.h}.`)
+      const f = new File([blob], exportName(photo!.name, type), { type })
+      // On a phone the share sheet is the way into the photo library, and it only opens from a fresh tap.
+      if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [f] })) setReady(f)
+      else download(f)
     } catch (e) { setNote((e as Error).message) }
     setBusy(null)
   }
@@ -362,10 +378,11 @@ export function App() {
           <h2>Edit a photo</h2>
           <p>Reshape, retouch, makeup, hair and backgrounds.</p>
           <button className="main big" disabled={!!busy} onClick={() => file.current!.click()}>Choose a photo</button>
-          <small>JPG or PNG. Your photo stays on this device.</small>
+          <small>JPG or PNG. Your photo stays on this device.{offline && ' Ready to use offline.'}</small>
         </div>}
         {photo && <button className="compare" disabled={!!busy} aria-pressed={before} {...hold}>{before ? 'Before' : 'Hold for before'}</button>}
-        <div className="toast" role="status">{busy ? <span><i />{busy}</span> : note && <span>{note}<button aria-label="Dismiss" onClick={() => setNote(null)}>×</button></span>}</div>
+        <div className="toast" role="status">{busy ? <span><i />{busy}</span> : note ? <span>{note}<button aria-label="Dismiss" onClick={() => setNote(null)}>×</button></span>
+          : ready && <span className="ready">Photo ready<button className="act" onClick={() => void share(ready)}>Save or share</button><button className="act" onClick={() => download(ready)}>Download</button><button aria-label="Dismiss" onClick={() => setReady(null)}>×</button></span>}</div>
         {drag && <div className="drop">Drop your photo</div>}
       </main>
       {photo && <aside>

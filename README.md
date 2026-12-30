@@ -19,6 +19,16 @@ npm start
 
 `npm run test:browser -- --wait` also waits 65 s to prove nothing is sent later on.
 
+## On your phone
+
+Open https://asyaafv.github.io/Faditor/ on Wi-Fi (the first visit downloads about 75 MB).
+
+- **iPhone:** in Safari, Share, then Add to Home Screen.
+- **Android:** in Chrome, the menu, then Install app or Add to Home screen.
+
+Once the start screen says "Ready to use offline", it works without internet. Every push to `main` is tested and
+published by `.github/workflows/pages.yml`. Updates appear after closing the app fully and opening it again.
+
 ## How it works
 
 - **Order:** heal, hair, skin, makeup and eyes, light, then background. Everything is read through the warp, in one WebGL2 shader (`src/engine/shaders.ts`).
@@ -40,6 +50,7 @@ npm start
 - **Smoothing** (`imaging.ts`): a guided filter evens tone, then fine detail is added back.
 - **Export** (`tiles.ts`): the same shader redraws the full-size photo in tiles. An untouched PNG export is
   pixel-identical. Camera and location data are not copied into saved files.
+- **Offline** (`pwa/sw.js`): keeps every built file on the device, checked by SHA-256. It is not used by `npm start`.
 
 ## Privacy
 
@@ -59,6 +70,7 @@ security policy stops the page contacting any other site. Re-check both when upg
 - Cut-outs are soft on fine loose hair, and small bits of old background can remain at clothing edges.
 - Smoothing softens blemishes but does not remove them; use Spot heal.
 - Colours are saved as sRGB, so very vivid wide-gamut phone colours are slightly reduced.
+- If a device cannot hold a photo at full size, it is edited and saved at a smaller size, and the app says so.
 - HEIC photos are not supported; use JPG or PNG.
 
 ## Third-party parts

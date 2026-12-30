@@ -1,4 +1,6 @@
-import { cpSync, mkdirSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { cpSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 
@@ -56,9 +58,26 @@ function contentSecurityPolicy(): Plugin {
   }
 }
 
+/** Write the offline worker with a list of everything that was built. */
+function offline(): Plugin {
+  let out = ''
+  return {
+    name: 'offline',
+    apply: 'build',
+    configResolved(c) { out = join(c.root, c.build.outDir) },
+    closeBundle() {
+      const files = readdirSync(out, { recursive: true }).map((f) => join(out, String(f))).filter((f) => statSync(f).isFile() && !f.endsWith('sw.js')).sort()
+      const list = Object.fromEntries(files.map((f) => [relative(out, f).replaceAll('\\', '/'), createHash('sha256').update(readFileSync(f)).digest('hex')]))
+      const code = readFileSync('pwa/sw.js', 'utf8')
+      if (!code.includes('const FILES = {}')) throw new Error('pwa/sw.js has no FILES line to fill in')
+      writeFileSync(join(out, 'sw.js'), code.replace('const FILES = {}', `const FILES = ${JSON.stringify(list)}`))
+    },
+  }
+}
+
 export default defineConfig({
   base: './',
-  plugins: [localMediapipe(), removeMediapipeMetrics(), contentSecurityPolicy(), react()],
+  plugins: [localMediapipe(), removeMediapipeMetrics(), contentSecurityPolicy(), react(), offline()],
   // Pre-bundling would skip the transform above.
   optimizeDeps: { exclude: ['@mediapipe/tasks-vision'] },
   build: { chunkSizeWarningLimit: 900 },

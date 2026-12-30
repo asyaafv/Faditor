@@ -36,7 +36,22 @@ function ctx2d(c: HTMLCanvasElement, read = false) {
 }
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
 
+/** The photo on a canvas of at most `limit` pixels, or null if this browser cannot hold that. */
+function drawn(bmp: ImageBitmap, limit: number): HTMLCanvasElement | null {
+  const k = Math.min(1, Math.sqrt(limit / (bmp.width * bmp.height))), c = makeCanvas(Math.floor(bmp.width * k), Math.floor(bmp.height * k))
+  try {
+    // Over the cap, browsers draw nothing rather than complain, so check that a marker really arrives.
+    const g = ctx2d(c, true), x = c.width - 1, y = c.height - 1
+    g.fillRect(x, y, 1, 1)
+    if (g.getImageData(x, y, 1, 1).data[3] === 255) { g.clearRect(x, y, 1, 1); g.drawImage(bmp, 0, 0, c.width, c.height); return c }
+  } catch { /* same as not fitting */ }
+  c.width = 0
+  return null
+}
+
 export class Engine {
+  /** Size of the photo as it was opened; larger than width and height if this device had to shrink it. */
+  original = { w: 0, h: 0 }
   width = 0
   height = 0
   /** Landmarks of every face found, largest first, in image units. */
@@ -133,13 +148,13 @@ export class Engine {
     const id = ++this.loadId
     const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' })
     if (id !== this.loadId) return bmp.close()
-    const full = makeCanvas(bmp.width, bmp.height), g = ctx2d(full, true)
-    g.drawImage(bmp, 0, 0)
-    // Browsers with a canvas size cap draw nothing rather than throwing.
-    const probe = makeCanvas(1, 1), pg = ctx2d(probe); pg.drawImage(bmp, bmp.width >> 1, bmp.height >> 1, 1, 1, 0, 0, 1, 1)
-    const want = pg.getImageData(0, 0, 1, 1).data, got = g.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data
+    // Some phones cap the canvas size. Use the photo's own size if it fits, else the largest that does.
+    let full: HTMLCanvasElement | null = null
+    for (const limit of [Infinity, 16.7e6, 8e6]) if ((full = drawn(bmp, limit))) break
+    this.original = { w: bmp.width, h: bmp.height }
     bmp.close()
-    if (want[3] !== got[3]) throw new Error('This photo is too large for this browser to edit at full size.')
+    if (!full) throw new Error('This photo is too large for this browser to edit.')
+    if (this.full) this.full.width = 0 // hand the old photo's memory back straight away
     this.full = full; this.width = full.width; this.height = full.height
     this.heals = []; this.doc = EMPTY_DOC; this.faces = []; this.looks = []; this.fields = []; this.hasPerson = false; this.showCut = false
     this.owner = { w: 1, h: 1, data: new Uint8Array(1) }
@@ -463,12 +478,12 @@ export class Engine {
   }
 
   async export(type: 'image/jpeg' | 'image/png', onProgress?: (f: number) => void): Promise<Blob> {
-    let c = await this.render(onProgress)
+    const c = await this.render(onProgress)
     if (type === 'image/jpeg') {
       // JPG has no transparency; put see-through photos on white instead of black.
-      const flat = makeCanvas(c.width, c.height), g = ctx2d(flat)
-      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(c, 0, 0); c = flat
+      const g = ctx2d(c, true)
+      g.globalCompositeOperation = 'destination-over'; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height)
     }
-    return new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('The browser could not save a photo this large.'))), type, 0.95))
+    return new Promise((ok, no) => c.toBlob((b) => { c.width = 0; if (b) ok(b); else no(new Error('The browser could not save a photo this large.')) }, type, 0.95))
   }
 }

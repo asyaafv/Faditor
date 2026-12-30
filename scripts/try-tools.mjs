@@ -196,11 +196,32 @@ async function phone() {
   await m.ui.photo('test-assets/two-people.jpg')
   for (const n of ['Reshape', 'Skin', 'Eyes', 'Makeup', 'Hair', 'Push', 'Background', 'Light']) { await m.ui.tab(n); await m.page.screenshot({ path: `${out}/9-phone-${n.toLowerCase()}.png` }) }
   check('Phone layout has no sideways scroll', await m.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  // Saving goes through the share sheet
+  await m.page.evaluate(() => { navigator.canShare = () => true; navigator.share = async (d) => { window.shared = [d.files[0].name, d.files[0].type, d.files[0].size > 1e5] } })
+  await m.ui.press('Save'); await m.ui.press('JPG'); await m.page.waitForSelector('.ready', { timeout: 60000 }); await m.page.screenshot({ path: `${out}/9-phone-save.png` })
+  await m.ui.press('Save or share'); await new Promise((r) => setTimeout(r, 200))
+  const shared = await m.page.evaluate(() => window.shared); check('Phone save opens the share sheet', shared?.[1] === 'image/jpeg' && shared[2], JSON.stringify(shared))
+  check('Phone save fits the screen', await m.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await m.browser.close()
 }
 
+/** Its own server, in a subfolder like GitHub Pages, which is then switched off for real. */
+async function offline() {
+  const site = await preview({ base: '/Faditor/', preview: { port: 5199, strictPort: true }, logLevel: 'error' }), at = 'http://localhost:5199/Faditor/'
+  const { browser, page, ui, log } = await openApp(at)
+  await page.waitForFunction(() => document.body.innerText.includes('Ready to use offline'), { timeout: 60000 })
+  await new Promise((r) => { site.httpServer.close(r); site.httpServer.closeAllConnections() })
+  check('The server is really off', await fetch(at).then(() => false, () => true))
+  await page.goto(at, { waitUntil: 'load' }); await ui.photo('test-assets/two-people.jpg')
+  check('Works offline, with faces and background tools', (await page.$$('.people img')).length === 2)
+  check('No errors offline', !log.errors.length, log.errors.join(' | '))
+  const cdp = await page.createCDPSession(), { installabilityErrors } = await cdp.send('Page.getInstallabilityErrors')
+  check('Chrome accepts it as an installable app', !installabilityErrors.length, JSON.stringify(installabilityErrors))
+  await browser.close()
+}
+
 const giveUp = setTimeout(() => { console.log('FAIL timed out'); process.exit(1) }, process.argv.includes('--wait') ? 170000 : 110000)
-for (const r of await Promise.allSettled([tools(), looks(), people(), together(), phone()])) if (r.status === 'rejected') check('Section finished', false, r.reason?.stack ?? r.reason)
+for (const r of await Promise.allSettled([tools(), looks(), people(), together(), phone(), offline()])) if (r.status === 'rejected') check('Section finished', false, r.reason?.stack ?? r.reason)
 clearTimeout(giveUp)
 server.httpServer.close()
 console.log(failed ? `${failed} FAILED` : 'All browser checks passed')
