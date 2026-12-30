@@ -19,12 +19,13 @@ export function sampleField(f: Field | null, x: number, y: number, out: Pt = { x
   return out
 }
 
-/** Which source point ends up at output point p: the brush is applied on top of the face reshape. */
-export function outputToSource(face: Field | null, brush: Field | null, p: Pt): Pt {
+/** Which source point ends up at output point p: the brush is applied on top of every face's reshape. */
+export function outputToSource(faces: readonly (Field | null)[], brush: Field | null, p: Pt): Pt {
   const b = sampleField(brush, p.x, p.y)
   const qx = p.x + b.x, qy = p.y + b.y
-  const f = sampleField(face, qx, qy)
-  return { x: qx + f.x, y: qy + f.y }
+  const out = { x: qx, y: qy }, f = { x: 0, y: 0 }
+  for (const face of faces) { sampleField(face, qx, qy, f); out.x += f.x; out.y += f.y }
+  return out
 }
 
 /** Smooth bump: 1 at the centre, 0 with zero slope at the rim. */

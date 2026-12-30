@@ -11,12 +11,12 @@ const server = await preview({ preview: { port: 5198, strictPort: true }, logLev
 let failed = 0
 const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name} ${extra}`); if (!ok) failed++ }
 /** Open one browser with its own helpers. */
-async function session() {
+async function session(file = photo) {
   const { browser, page, ui, log } = await openApp(url)
   const shot = (n) => ui.canvas(`${out}/${n}.png`)
   const hash = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(async () => { const c = document.querySelector('canvas'), b = await (await new Promise((k) => c.toBlob(k))).arrayBuffer(); r([...new Uint8Array(await crypto.subtle.digest('SHA-1', b))].join()) }))))
   const reset = () => ui.press('Reset')
-  await ui.photo(photo)
+  await ui.photo(file)
   return { browser, page, ui, log, shot, hash, reset }
 }
 
@@ -32,6 +32,16 @@ async function tools() {
   await ui.slide('Face width', -45); await ui.slide('Jaw', -40); await ui.slide('Nose', -35); await ui.slide('Eyes', 35); await ui.slide('Lips', 30); await shot('1-natural')
   await reset()
   check('Reset restores the original exactly', (await hash()) === original)
+
+  // Move features
+  await ui.choose('Move')
+  for (const [f, n] of [['Eyes', 'eyes'], ['Brows', 'brows'], ['Nose', 'nose'], ['Lips', 'lips']]) {
+    await ui.choose(f)
+    for (const [l, v, d] of [['Up and down', 100, 'up'], ['Up and down', -100, 'down'], ['Left and right', -100, 'left'], ['Left and right', 100, 'right']]) { await ui.slide(l, v); await shot(`1-move-${n}-${d}`); check(`Move ${n} ${d}`, (await hash()) !== original); await reset() }
+  }
+  await ui.choose('Eyes'); await ui.choose('Left one'); await ui.slide('Up and down', 100); await shot('1-move-left-eye'); const one = await hash()
+  await ui.choose('Right one'); check('The other eye has its own setting', await page.$eval('input[aria-label="Up and down"]', (i) => i.value === '0')); await ui.slide('Up and down', 100); check('Each eye moves by itself', (await hash()) !== one)
+  await ui.press('Put features back'); check('Put features back restores the original', (await hash()) === original); await reset(); await ui.choose('Both'); await ui.choose('Size and shape')
 
   // Push
   await ui.tab('Push'); await ui.slide('Brush size', 45); await ui.slide('Strength', 60)
@@ -66,6 +76,66 @@ async function tools() {
   await browser.close()
 }
 
+async function looks() {
+  const { browser, ui, log, shot, hash, reset } = await session(), original = await hash()
+  const each = async (label, v, name, before) => { if (before) await before(); await ui.slide(label, v); await shot(name); check(`${label} changes the picture`, (await hash()) !== original); await reset(); }
+  await ui.tab('Eyes')
+  for (const [l, n] of [['Brighten eyes', 'bright'], ['Whiten', 'white'], ['Definition', 'define'], ['Under-eye circles', 'under'], ['Eye colour', 'colour']]) await each(l, 80, `a-eyes-${n}`)
+  await ui.tab('Makeup')
+  for (const [area, list] of [['Lips', ['Lipstick', 'Gloss']], ['Eyes', ['Eyeshadow', 'Mascara', 'Eyeliner']], ['Cheeks', ['Blush', 'Contour', 'Highlighter']], ['Brows', ['Brows']], ['Base', ['Foundation']]]) {
+    await ui.choose(area)
+    for (const l of list) await each(l, 75, `b-${l.toLowerCase()}`)
+  }
+  await ui.choose('Eyes'); await ui.slide('Eyeliner', 80); const flat = await hash(); await ui.slide('Wing', 90); check('Wing adds to the eyeliner', (await hash()) !== flat); await shot('b-wing'); await reset()
+  await ui.choose('Lips'); await ui.press('Lipstick: Red'); check('Picking a colour turns it on', (await hash()) !== original); await reset()
+  await ui.tab('Hair')
+  for (const [l, n] of [['Colour', 'colour'], ['Shine', 'shine'], ['Smooth frizz', 'sleek'], ['Tidy flyaways', 'fly'], ['Volume', 'volume']]) await each(l, 90, `c-hair-${n}`)
+  check('Reset after every look restores the original exactly', (await hash()) === original)
+  check('No errors in eyes, makeup and hair', !log.errors.length, log.errors.join(' | '))
+  await browser.close()
+}
+
+async function people() {
+  const { browser, page, ui, log, shot, hash, reset } = await session('test-assets/two-people.jpg')
+  const half = (left) => page.evaluate((left) => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(async () => { const c = document.querySelector('canvas'), o = document.createElement('canvas'); o.width = c.width * 0.45; o.height = c.height; o.getContext('2d').drawImage(c, left ? 0 : -c.width * 0.55, 0); r(o.toDataURL()) }))), left)
+  const L = await half(true), R = await half(false)
+  check('Both people are found', (await page.$$('.people img')).length === 2)
+  const right = (await page.$$eval('.tag', (t) => t.map((x) => x.getBoundingClientRect().x))), who = right[0] > right[1] ? 1 : 2, other = 3 - who
+  for (const [tab, act] of [['Reshape', () => ui.slide('Face width', -80)], ['Skin', () => ui.slide('Smoothing', 80)], ['Eyes', () => ui.slide('Brighten eyes', 80)], ['Makeup', () => ui.press('Lipstick: Red')], ['Hair', () => ui.press('Hair colour: Copper')]]) {
+    await ui.tab(tab)
+    for (const [n, still, moved] of [[who, true, false], [other, false, true]]) {
+      await ui.press(`Person ${n}`); await act()
+      check(`${tab} edits only person ${n}`, (await half(still)) === (still ? L : R) && (await half(moved)) !== (moved ? L : R))
+      await shot(`d-${tab.toLowerCase()}-${n}`); await reset()
+    }
+  }
+  await ui.press('Everyone'); await ui.press('Hair colour: Copper'); check('Everyone edits both', (await half(true)) !== L && (await half(false)) !== R); await reset()
+  await ui.press(`Person ${other}`); const [x, y] = [0.75, 0.55]; await ui.tap(x, y)
+  check('Tapping a face chooses that person', await page.$eval(`[aria-label="Person ${who}"]`, (b) => b.ariaPressed === 'true'))
+
+  // The brush keeps its size on screen, so it covers less of the photo when zoomed in.
+  await ui.tab('Push'); await ui.slide('Brush size', 50)
+  const box = await page.$eval('.stage', (e) => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] }), ring = () => page.$eval('.ring', (e) => e.getBoundingClientRect().width), wide = () => page.$eval('canvas', (e) => e.getBoundingClientRect().width)
+  await page.mouse.move(...box); const r1 = await ring(), w1 = await wide()
+  for (let i = 0; i < 6; i++) await page.mouse.wheel({ deltaY: -120 })
+  await page.mouse.move(box[0] + 1, box[1]); const r2 = await ring(), w2 = await wide()
+  check('Brush looks the same size when zoomed in', w2 / w1 > 2 && Math.abs(r2 / r1 - 1) < 0.02, `zoom ${(w2 / w1).toFixed(1)}x, ring ${r1.toFixed(0)} then ${r2.toFixed(0)} px`)
+  const area = async () => { const a = await page.$eval('canvas', (c) => Array.from(c.getContext('webgl2') && (() => { const o = document.createElement('canvas'); o.width = 448; o.height = 300; const g = o.getContext('2d'); g.drawImage(c, 0, 0, 448, 300); return g.getImageData(0, 0, 448, 300).data })())); return a }
+  const base = await area(); await page.mouse.down(); await page.mouse.move(box[0] + 40, box[1] + 10, { steps: 8 }); await page.mouse.up(); await hash()
+  const near = await area(), cells = near.reduce((n, v, i) => n + (Math.abs(v - base[i]) > 3 ? 1 : 0), 0); await reset()
+  await page.evaluate(() => document.querySelector('.fit').click()); await page.mouse.move(...box); await page.mouse.down(); await page.mouse.move(box[0] + 40, box[1] + 10, { steps: 8 }); await page.mouse.up(); await hash()
+  const far = (await area()).reduce((n, v, i) => n + (Math.abs(v - base[i]) > 3 ? 1 : 0), 0)
+  check('Zoomed-in strokes change a smaller area', cells > 0 && cells < far * 0.5, `${cells} vs ${far}`); await reset()
+
+  // Fixing the cutout by hand
+  await ui.tab('Background'); await ui.press('Colour'); const auto = await hash(); await shot('e-cutout')
+  await ui.press('Remove'); await ui.drag([0.2, 0.9], [0.4, 0.9]); await ui.press('Off'); const less = await hash(); await shot('e-removed'); check('Remove brush changes the cutout', less !== auto)
+  await ui.press('Undo'); check('Undo restores the automatic cutout', (await hash()) === auto)
+  await ui.press('Keep'); await ui.drag([0.5, 0.1], [0.55, 0.1]); await ui.press('Off'); check('Keep brush changes the cutout', (await hash()) !== auto); await shot('e-kept'); await reset()
+  check('No errors with two people', !log.errors.length, log.errors.join(' | '))
+  await browser.close()
+}
+
 async function together() {
   const { browser, page, ui, log, shot, hash } = await session()
   const original = await hash()
@@ -92,6 +162,8 @@ async function together() {
 
   await ui.tab('Reshape'); await ui.slide('Face width', -45); await ui.slide('Eyes', 30); await ui.slide('Lips', 25)
   await ui.tab('Skin'); await ui.press('Smooth'); await ui.slide('Smoothing', 60)
+  await ui.tab('Eyes'); await ui.slide('Brighten eyes', 40); await ui.tab('Makeup'); await ui.press('Lipstick: Rose'); await ui.choose('Eyes'); await ui.slide('Eyeliner', 60); await ui.slide('Mascara', 60)
+  await ui.tab('Hair'); await ui.press('Hair colour: Chestnut'); await ui.slide('Smooth frizz', 50); await ui.slide('Volume', 30)
   await ui.tab('Background'); await ui.press('Blur')
   await ui.tab('Light'); await ui.slide('Warmth', 15); await ui.slide('Brightness', 10)
   await shot('8-together')
@@ -121,14 +193,14 @@ async function phone() {
   // Phone
   const m = await openApp(url, { width: 375, height: 740, touch: true })
   await m.page.screenshot({ path: `${out}/9-phone-start.png` })
-  await m.ui.photo(photo)
-  for (const n of ['Reshape', 'Push', 'Skin', 'Background', 'Light']) { await m.ui.tab(n); await m.page.screenshot({ path: `${out}/9-phone-${n.toLowerCase()}.png` }) }
+  await m.ui.photo('test-assets/two-people.jpg')
+  for (const n of ['Reshape', 'Skin', 'Eyes', 'Makeup', 'Hair', 'Push', 'Background', 'Light']) { await m.ui.tab(n); await m.page.screenshot({ path: `${out}/9-phone-${n.toLowerCase()}.png` }) }
   check('Phone layout has no sideways scroll', await m.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await m.browser.close()
 }
 
-const giveUp = setTimeout(() => { console.log('FAIL timed out'); process.exit(1) }, process.argv.includes('--wait') ? 150000 : 60000)
-for (const r of await Promise.allSettled([tools(), together(), phone()])) if (r.status === 'rejected') check('Section finished', false, r.reason?.stack ?? r.reason)
+const giveUp = setTimeout(() => { console.log('FAIL timed out'); process.exit(1) }, process.argv.includes('--wait') ? 170000 : 110000)
+for (const r of await Promise.allSettled([tools(), looks(), people(), together(), phone()])) if (r.status === 'rejected') check('Section finished', false, r.reason?.stack ?? r.reason)
 clearTimeout(giveUp)
 server.httpServer.close()
 console.log(failed ? `${failed} FAILED` : 'All browser checks passed')

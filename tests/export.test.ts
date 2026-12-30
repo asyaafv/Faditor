@@ -18,10 +18,10 @@ describe('export tiling', () => {
     const W = 4000, H = 5000, f = emptyField(256, 320, 0, 0, 1, 1.25)
     for (let i = 0; i < 15; i++) pushDab(f, { x: 0.3 + i * 0.01, y: 0.5, dx: 0.01, dy: 0.004, radius: 0.12, strength: 1 })
     for (const t of tileRects(W, H, 1024)) {
-      const s = sourceRect(t, W, H, null, f)
+      const s = sourceRect(t, W, H, [], f)
       expect(s.x).toBeLessThanOrEqual(t.x); expect(s.y + s.h).toBeGreaterThanOrEqual(t.y + t.h)
       for (let y = t.y; y < t.y + t.h; y += 13) for (let x = t.x; x < t.x + t.w; x += 13) {
-        const q = outputToSource(null, f, { x: (x + 0.5) / W, y: (y + 0.5) / W }), px = Math.min(W - 1, Math.max(0, q.x * W)), py = Math.min(H - 1, Math.max(0, q.y * W))
+        const q = outputToSource([], f, { x: (x + 0.5) / W, y: (y + 0.5) / W }), px = Math.min(W - 1, Math.max(0, q.x * W)), py = Math.min(H - 1, Math.max(0, q.y * W))
         if (px < s.x || px > s.x + s.w || py < s.y || py > s.y + s.h) throw new Error(`tile ${t.x},${t.y} misses ${px},${py}`)
       }
     }

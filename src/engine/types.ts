@@ -5,13 +5,50 @@ export type FaceKey = (typeof FACE_KEYS)[number]
 /** Slider values, -1..1, 0 = unchanged. */
 export type FaceParams = Record<FaceKey, number>
 
+export const NEUTRAL_SHAPE: FaceParams = { faceWidth: 0, jaw: 0, chin: 0, nose: 0, eyes: 0, lips: 0 }
+
+export const MOVE_KEYS = ['eyeR', 'eyeL', 'browR', 'browL', 'nose', 'mouth'] as const
+export type MoveKey = (typeof MOVE_KEYS)[number]
+/** Where features are moved to, -1..1 each way along the face's own axes: x to picture right, y down. */
+export type Moves = Record<MoveKey, Pt>
+const HOME: Pt = { x: 0, y: 0 }
+export const NO_MOVES: Moves = { eyeR: HOME, eyeL: HOME, browR: HOME, browL: HOME, nose: HOME, mouth: HOME }
+
+/** Everything that belongs to one person in the photo. Amounts are 0..1 unless noted. */
+export interface FaceEdit {
+  shape: FaceParams
+  move: Moves
+  smooth: number
+  texture: number // how much fine skin detail stays
+  // Eyes
+  white: number; iris: number; define: number; under: number; irisTint: number; irisColor: string
+  // Makeup
+  foundation: number; shade: number // shade -1..1, relative to the person's own skin
+  lips: number; gloss: number; lipColor: string
+  blush: number; blushColor: string; contour: number; highlight: number
+  shadow: number; shadowColor: string; liner: number; wing: number; linerColor: string; lashes: number
+  brows: number; browColor: string
+  // Hair
+  hairTint: number; hairColor: string; sleek: number; flyaway: number; shine: number; volume: number // volume -1..1
+}
+export const DEFAULT_FACE: FaceEdit = {
+  shape: NEUTRAL_SHAPE, move: NO_MOVES, smooth: 0, texture: 0.5,
+  white: 0, iris: 0, define: 0, under: 0, irisTint: 0, irisColor: '#5b8fb5',
+  foundation: 0, shade: 0,
+  lips: 0, gloss: 0, lipColor: '#b8455a',
+  blush: 0, blushColor: '#e8828f', contour: 0, highlight: 0,
+  shadow: 0, shadowColor: '#a9705f', liner: 0, wing: 0, linerColor: '#1d1416', lashes: 0,
+  brows: 0, browColor: '#4a3228',
+  hairTint: 0, hairColor: '#8a4b2d', sleek: 0, flyaway: 0, shine: 0, volume: 0,
+}
+export const MAX_FACES = 6
+
 export type BgMode = 'none' | 'blur' | 'color' | 'image'
 
 /** Everything the sliders control. Plain and immutable, so undo is just keeping old copies. */
 export interface Params {
-  face: FaceParams
-  smooth: number // 0..1
-  texture: number // 0..1, how much fine skin detail stays
+  /** One entry per detected face, largest first. Missing entries mean "unchanged". */
+  faces: readonly FaceEdit[]
   brightness: number // -1..1
   contrast: number
   warmth: number
@@ -24,8 +61,7 @@ export interface Params {
 }
 
 export const DEFAULTS: Params = {
-  face: { faceWidth: 0, jaw: 0, chin: 0, nose: 0, eyes: 0, lips: 0 },
-  smooth: 0, texture: 0.5,
+  faces: [],
   brightness: 0, contrast: 0, warmth: 0, saturation: 0,
   bg: 'none', bgBlur: 0.3, bgColor: '#f7d6e6', bgImage: null, feather: 0.35,
 }
@@ -46,4 +82,15 @@ export interface Field {
   y1: number
   /** Interleaved dx,dy, row by row. */
   data: Float32Array
+}
+
+/** Hand-painted corrections to the cutout: 128 = automatic, 255 = keep, 0 = background. */
+export interface Fix { w: number; h: number; data: Uint8Array }
+
+/** Change some settings for one person, or for everyone. Returns a new list. */
+export function editFaces(faces: readonly FaceEdit[], count: number, who: number | 'all', change: (f: FaceEdit) => Partial<FaceEdit>): FaceEdit[] {
+  return Array.from({ length: Math.max(1, count) }, (_, i) => {
+    const f = faces[i] ?? DEFAULT_FACE
+    return who === 'all' || who === i ? { ...f, ...change(f) } : f
+  })
 }

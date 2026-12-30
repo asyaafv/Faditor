@@ -1,11 +1,17 @@
 import { useEffect, useRef, useState, type PointerEvent as PE, type RefObject } from 'react'
 import type { Pt } from './engine/types'
 
-export interface Brush { radius: number; start(p: Pt): void; move(p: Pt, from: Pt): void; end(): void; cancel(): void }
-interface Props { canvas: RefObject<HTMLCanvasElement | null>; size: { w: number; h: number } | null; brush: Brush | null; label: string }
+/**
+ * `radius` is the size at 100% zoom, in image units. On screen the brush keeps that size at any
+ * zoom, so it covers less of the picture the closer you are; strokes get the size that applies.
+ * `min` is the smallest useful size in the picture.
+ */
+export interface Brush { radius: number; min: number; start(p: Pt, r: number): void; move(p: Pt, from: Pt, r: number): void; end(): void; cancel(): void }
+export interface Tag { x: number; y: number; label: string; on: boolean; pick(): void }
+interface Props { canvas: RefObject<HTMLCanvasElement | null>; size: { w: number; h: number } | null; brush: Brush | null; label: string; tags: Tag[]; onTap(p: Pt): void }
 
 /** The picture, with pinch or wheel zoom. One pointer paints when a brush is active, otherwise it pans. */
-export function Stage({ canvas, size, brush, label }: Props) {
+export function Stage({ canvas, size, brush, label, tags, onTap }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const [area, setArea] = useState({ w: 1, h: 1 })
   const [view, setView] = useState({ k: 1, x: 0, y: 0 })
@@ -13,6 +19,7 @@ export function Stage({ canvas, size, brush, label }: Props) {
   const pts = useRef(new Map<number, Pt>())
   const last = useRef<Pt | null>(null)
   const painting = useRef(false)
+  const tap = useRef<{ at: Pt; still: boolean } | null>(null)
 
   useEffect(() => {
     const o = new ResizeObserver(([e]) => setArea({ w: e.contentRect.width, h: e.contentRect.height }))
@@ -46,11 +53,13 @@ export function Stage({ canvas, size, brush, label }: Props) {
   const toImage = (e: PE): Pt => { const r = canvas.current!.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.width } }
   const local = (e: PE): Pt => { const r = box.current!.getBoundingClientRect(); return { x: e.clientX - r.left - r.width / 2, y: e.clientY - r.top - r.height / 2 } }
 
+  const reach = brush ? Math.max(brush.min, brush.radius / view.k) : 0
   const down = (e: PE) => {
     if (!size || (e.target as Element).closest('button')) return
     box.current!.setPointerCapture(e.pointerId)
     pts.current.set(e.pointerId, local(e))
-    if (pts.current.size === 1 && brush) { painting.current = true; last.current = toImage(e); brush.start(last.current) }
+    tap.current = pts.current.size === 1 && !brush ? { at: local(e), still: true } : null
+    if (pts.current.size === 1 && brush) { painting.current = true; last.current = toImage(e); brush.start(last.current, reach) }
     else if (painting.current) { painting.current = false; brush?.cancel() } // a second finger means zoom
   }
   const move = (e: PE) => {
@@ -58,8 +67,10 @@ export function Stage({ canvas, size, brush, label }: Props) {
     if (e.pointerType !== 'touch' || painting.current) setCursor(local(e))
     const old = pts.current.get(e.pointerId)
     if (!old) return
-    if (painting.current && brush) { const p = toImage(e); brush.move(p, last.current!); last.current = p; return }
-    const now = local(e), others = [...pts.current].filter(([id]) => id !== e.pointerId)
+    if (painting.current && brush) { const p = toImage(e); brush.move(p, last.current!, reach); last.current = p; return }
+    const now = local(e)
+    if (tap.current && Math.hypot(now.x - tap.current.at.x, now.y - tap.current.at.y) > 6) tap.current.still = false
+    const others = [...pts.current].filter(([id]) => id !== e.pointerId)
     pts.current.set(e.pointerId, now)
     if (others.length) {
       const o = others[0][1], d0 = Math.hypot(old.x - o.x, old.y - o.y), d1 = Math.hypot(now.x - o.x, now.y - o.y)
@@ -67,14 +78,16 @@ export function Stage({ canvas, size, brush, label }: Props) {
     } else if (!brush) zoomAt(0, 0, 1, now.x - old.x, now.y - old.y)
   }
   const up = (e: PE) => {
-    pts.current.delete(e.pointerId)
+    if (pts.current.delete(e.pointerId) && tap.current?.still && e.type === 'pointerup') onTap(toImage(e))
+    tap.current = null
     if (painting.current) { painting.current = false; brush?.end() }
     if (e.pointerType === 'touch') setCursor(null)
   }
-  const r = brush ? brush.radius * w * view.k : 0
+  const r = reach * w * view.k
   return (
     <div ref={box} className={`stage${brush ? ' painting' : ''}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => setCursor(null)}>
       <canvas ref={canvas} role="img" aria-label={label} style={{ display: size ? 'block' : 'none', width: w, height: h, transform: `translate(${view.x}px,${view.y}px) scale(${view.k})` }} />
+      {size && tags.map((t) => <button key={t.label} className="tag" aria-label={`Edit person ${t.label}`} aria-pressed={t.on} onClick={t.pick} style={{ transform: `translate(${area.w / 2 + view.x + (t.x - 0.5) * w * view.k - 15}px,${area.h / 2 + view.y + (t.y * w - h / 2) * view.k - 34}px)` }}>{t.label}</button>)}
       {brush && cursor && size && <div className="ring" style={{ width: r * 2, height: r * 2, transform: `translate(${cursor.x + area.w / 2 - r}px,${cursor.y + area.h / 2 - r}px)` }} />}
       {view.k > 1 && <button className="fit" onClick={() => setView({ k: 1, x: 0, y: 0 })}>{Math.round(view.k * 100)}% · Fit</button>}
     </div>

@@ -1,22 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { faceControls, faceField, faceFrame } from '../src/engine/face'
+import { MOVE_RANGE, faceControls, faceField, faceFrame } from '../src/engine/face'
 import { emptyField, minJacobian, outputToSource, pushDab, restoreDab, sampleField } from '../src/engine/field'
 import { solveSPD } from '../src/engine/rbf'
-import { DEFAULTS, FACE_KEYS, type FaceParams, type Pt } from '../src/engine/types'
+import { FACE_KEYS, MOVE_KEYS, NEUTRAL_SHAPE, NO_MOVES, type FaceParams, type Moves, type Pt } from '../src/engine/types'
 import landmarks from './landmarks.json'
 
 /** Real detector output for test-assets/portrait.jpg. */
 const face = landmarks as Pt[]
-const only = (o: Partial<FaceParams>): FaceParams => ({ ...DEFAULTS.face, ...o })
+const only = (o: Partial<FaceParams>): FaceParams => ({ ...NEUTRAL_SHAPE, ...o })
 const rotate = (a: number): Pt[] => face.map((p) => { const x = p.x - 0.5, y = p.y - 0.6; return { x: 0.5 + x * Math.cos(a) - y * Math.sin(a), y: 0.6 + x * Math.sin(a) + y * Math.cos(a) } })
 
 describe('face reshape', () => {
-  it('does nothing at neutral', () => expect(faceField(face, DEFAULTS.face)).toBeNull())
+  it('does nothing at neutral', () => expect(faceField(face, NEUTRAL_SHAPE)).toBeNull())
 
   it('carries every landmark to its target within 0.4% of the face width', () => {
     const s = only({ faceWidth: -0.8, jaw: -0.5, chin: 0.6, nose: -0.7, eyes: 0.8, lips: 0.6 }), f = faceField(face, s)!, W = faceFrame(face).width
     for (const { p, d } of faceControls(face, s)) {
-      const src = outputToSource(f, null, { x: p.x + d.x, y: p.y + d.y })
+      const src = outputToSource([f], null, { x: p.x + d.x, y: p.y + d.y })
       expect(Math.hypot(src.x - p.x, src.y - p.y) / W).toBeLessThan(0.004)
     }
   })
@@ -55,12 +55,37 @@ describe('face reshape', () => {
   })
 })
 
+describe('moving features', () => {
+  const centre: Record<string, number> = { eyeR: 468, eyeL: 473, browR: 105, browL: 334, nose: 1, mouth: 0 }
+  const warp = (m: Moves, s = NEUTRAL_SHAPE) => faceField(face, s, 144, 0, [], 1.5, m)
+  it('does nothing until something is moved', () => expect(warp(NO_MOVES)).toBeNull())
+  it('puts each feature where asked, and leaves the others and the outline in place', () => {
+    const W = faceFrame(face).width, { ux, uy } = faceFrame(face)
+    for (const k of MOVE_KEYS) for (const [x, y] of [[-1, 0], [1, 0], [0, -1], [0, 1], [1, -1]]) {
+      const f = warp({ ...NO_MOVES, [k]: { x, y } })!, r = MOVE_RANGE[k], name = `${k} ${x},${y}`
+      expect(minJacobian(f), name).toBeGreaterThan(0.2)
+      for (const o of [...MOVE_KEYS, 'chin']) {
+        const p = face[centre[o] ?? 152], a = o === k ? x * r.x * W : 0, b = o === k ? y * r.y * W : 0, dx = a * ux.x + b * uy.x, dy = a * ux.y + b * uy.y
+        const q = outputToSource([f], null, { x: p.x + dx, y: p.y + dy })
+        expect(Math.hypot(q.x - p.x, q.y - p.y) / W, `${name}: ${o}`).toBeLessThan(0.006)
+      }
+    }
+  })
+  it('never folds, even with everything at its limit and features pushed together', () => {
+    const extremes = [-1, 1].map((v) => Object.fromEntries(FACE_KEYS.map((k) => [k, v])) as FaceParams)
+    for (let bits = 0; bits < 64; bits++) {
+      const m = Object.fromEntries(MOVE_KEYS.map((k, i) => { const v = bits & (1 << i) ? 1 : -1; return [k, { x: i % 2 ? -v : v, y: v }] })) as Moves
+      for (const s of [NEUTRAL_SHAPE, ...extremes]) expect(minJacobian(warp(m, s)!), `${bits}`).toBeGreaterThan(0.1)
+    }
+  }, 60000)
+})
+
 describe('push brush', () => {
   const blank = () => emptyField(256, 320, 0, 0, 1, 1.25)
   it('drags the picked-up point along with the pointer', () => {
     const f = blank()
     for (let i = 0; i < 10; i++) pushDab(f, { x: 0.5 + i * 0.005, y: 0.5, dx: 0.005, dy: 0, radius: 0.15, strength: 1 })
-    expect(outputToSource(null, f, { x: 0.55, y: 0.5 }).x).toBeCloseTo(0.5, 2)
+    expect(outputToSource([], f, { x: 0.55, y: 0.5 }).x).toBeCloseTo(0.5, 2)
   })
   it('leaves everything outside the brush alone', () => {
     const f = blank()

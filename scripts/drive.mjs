@@ -17,6 +17,8 @@ export async function openApp(url, { width = 1280, height = 860, touch = false }
     async photo(p) { await (await page.$('[data-testid=photo]')).uploadFile(resolve(p)); await page.waitForSelector('aside'); await idle() },
     async tab(n) { await page.evaluate((n) => [...document.querySelectorAll('nav button')].find((b) => b.textContent === n).click(), n) },
     async press(n) { await page.evaluate((n) => { const b = [...document.querySelectorAll('button')].find((b) => b.textContent.trim().startsWith(n) || b.getAttribute('aria-label') === n); if (!b) throw Error('no button ' + n); b.click() }, n) },
+    /** One of the side-by-side choices in the panel. */
+    async choose(n) { await page.evaluate((n) => [...document.querySelectorAll('.choice button')].find((b) => b.textContent === n).click(), n) },
     async slide(label, v) {
       await page.evaluate((l, v) => { const i = document.querySelector(`input[type=range][aria-label="${l}"]`); if (!i || i.disabled) throw Error('no slider ' + l); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, v); i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })) }, label, v)
     },

@@ -12,15 +12,15 @@ export function tileRects(w: number, h: number, size: number): Rect[] {
 
 /**
  * Source pixels needed to draw one output tile. Includes the tile itself, because the still
- * background is read from the unwarped position.
+ * background is read from the unwarped position. `reach` adds room for effects that look at nearby pixels.
  */
-export function sourceRect(t: Rect, W: number, H: number, face: Field | null, brush: Field | null): Rect {
+export function sourceRect(t: Rect, W: number, H: number, faces: readonly (Field | null)[], brush: Field | null, reach = 0): Rect {
   let x0 = t.x, y0 = t.y, x1 = t.x + t.w, y1 = t.y + t.h, slack = 0
-  if (face || brush) {
+  if (brush || faces.some(Boolean)) {
     const N = 48
     let px = 0, py = 0
     for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
-      const q = outputToSource(face, brush, { x: (t.x + (t.w * i) / N) / W, y: (t.y + (t.h * j) / N) / W })
+      const q = outputToSource(faces, brush, { x: (t.x + (t.w * i) / N) / W, y: (t.y + (t.h * j) / N) / W })
       const sx = q.x * W, sy = q.y * W
       // Widest jump between neighbouring samples bounds what can hide between them.
       if (i) slack = Math.max(slack, Math.abs(sx - px), Math.abs(sy - py))
@@ -28,7 +28,7 @@ export function sourceRect(t: Rect, W: number, H: number, face: Field | null, br
       x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy)
     }
   }
-  const pad = 2 + Math.ceil(slack)
+  const pad = 2 + Math.ceil(slack) + Math.ceil(reach)
   x0 = Math.max(0, Math.floor(x0) - pad); y0 = Math.max(0, Math.floor(y0) - pad)
   x1 = Math.min(W, Math.ceil(x1) + pad); y1 = Math.min(H, Math.ceil(y1) + pad)
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
